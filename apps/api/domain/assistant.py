@@ -347,9 +347,11 @@ def generate_grounded_recommendation(
                 timeout=8.0,
             )
             resp.raise_for_status()
-            parsed = GeneratedExplanation.model_validate_json(
-                resp.json()["choices"][0]["message"]["content"]
-            )
+            content = resp.json()["choices"][0]["message"]["content"].strip()
+            lines = content.splitlines()
+            if len(lines) >= 3 and lines[0].lower() in {"```", "```json"} and lines[-1].strip() == "```":
+                content = "\n".join(lines[1:-1])
+            parsed = GeneratedExplanation.model_validate_json(content)
             cand_cites = set(parsed.cited_evidence_ids)
             if (
                 parsed.channel == channel

@@ -272,7 +272,7 @@ def test_assistant_uses_configured_openrouter_chat_model(api_client, monkeypatch
                 "choices": [
                     {
                         "message": {
-                            "content": json.dumps(
+                            "content": "```json\n" + json.dumps(
                                 {
                                     "summary_text": "Stubbed OpenRouter summary.",
                                     "action_type": "review_brief_and_prepare",
@@ -280,7 +280,7 @@ def test_assistant_uses_configured_openrouter_chat_model(api_client, monkeypatch
                                     "rationale": "Prepare the authorized product discussion.",
                                     "cited_evidence_ids": [evidence_id],
                                 }
-                            )
+                            ) + "\n```"
                         }
                     }
                 ]

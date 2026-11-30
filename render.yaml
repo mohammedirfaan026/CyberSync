@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: pharmalead-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /ready
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: JWT_ISSUER
+        value: pharmalead-render
+      - key: JWT_AUDIENCE
+        value: pharmalead-api
+      - key: APP_ORIGIN
+        value: https://web-six-rosy-93.vercel.app
+      - key: STORAGE_DIR
+        value: /app/storage
+      - key: MODEL_PATH
+        value: /app/ml/artifacts/conversion_model_v1.joblib
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3-ultra-550b-a55b:free
+      - key: OPENROUTER_API_KEY
+        sync: false
