@@ -568,77 +568,132 @@ export function HomeTodayView({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={user.role === "operations" ? "Operations workspace" : "Manager command center"}
-        subtitle="Start with what needs a decision right now, why it matters, and who on your team has capacity."
-        actions={
-          <>
-            {unassignedOpps.length > 0 && (user.role === "manager" || user.role === "admin" || user.role === "operations") && (
-              <Button variant="primary" onClick={() => onNavigate("assignments")}>
-                Review assignments ({unassignedOpps.length})
+      {/* Hero Welcome Banner inspired by modern CRM */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] p-6 text-white shadow-[0_4px_20px_rgba(79,70,229,0.25)] sm:p-8">
+        <div className="relative z-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-indigo-100 text-xs font-semibold uppercase tracking-wider">
+              <span>{user.tenant_name}</span>
+              <span>·</span>
+              <span>Commercial Operations</span>
+            </div>
+            <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}, {user.full_name.split(" ")[0]} 👋
+            </h1>
+            <p className="mt-1 text-sm text-indigo-100 max-w-xl">
+              {user.role === "operations"
+                ? "Here is your operations overview: intake reconciliation, hospital matches, and policy enforcement."
+                : "Here is your sales and commercial overview for today. Prioritize urgent hospital requests and team assignments."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(user.role === "manager" || user.role === "admin" || user.role === "operations") && (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => onNavigate("leads")}
+                className="bg-white/10 text-white border-white/20 hover:bg-white/20 backdrop-blur-sm shadow-none"
+              >
+                + Add Lead
               </Button>
             )}
-            <Button variant="secondary" onClick={() => onNavigate("leads")}>
-              Open leads inbox
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => onNavigate("insights")}
+              className="bg-white text-[#4F46E5] hover:bg-indigo-50 border-transparent font-semibold shadow-md"
+            >
+              View Reports
             </Button>
-          </>
-        }
-      />
+          </div>
+        </div>
+        {/* Subtle decorative circles */}
+        <div className="absolute -right-8 -top-8 h-48 w-48 rounded-full bg-white/10 blur-2xl pointer-events-none"></div>
+        <div className="absolute right-32 -bottom-10 h-32 w-32 rounded-full bg-indigo-400/20 blur-xl pointer-events-none"></div>
+      </div>
 
-      {/* Urgent decision strip */}
+      {/* Urgent decision strip - 4 Modern KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => onNavigate("assignments")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-4 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(79,70,229,0.08)] hover:border-[#C7D2FE]"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#475569]">Uncovered opportunities</span>
-            <Users className="h-4 w-4 text-[#0D7A6F]" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">Active Leads / Uncovered</span>
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5]">
+              <Users className="h-5 w-5" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">{unassignedOpps.length}</div>
-          <p className="mt-1 text-xs text-[#475569]">
-            {unassignedOpps.length > 0 ? "Needs owner assignment" : "Every open deal has an owner"}
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">{unassignedOpps.length}</span>
+            <span className="text-xs font-semibold text-[#059669]">
+              {unassignedOpps.length > 0 ? "Awaiting rep" : "All staffed"}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-[#64748B]">
+            {unassignedOpps.length > 0 ? "Constrained matching needed" : "Every active deal has an assigned owner"}
           </p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate("leads")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-4 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(245,158,11,0.08)] hover:border-[#FDE68A]"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#475569]">Inquiries awaiting review</span>
-            <Inbox className="h-4 w-4 text-[#92400E]" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">New / Review Inquiries</span>
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#D97706]">
+              <Inbox className="h-5 w-5" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">{reviewLeads.length}</div>
-          <p className="mt-1 text-xs text-[#475569]">Missing checks or ready to approve</p>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">{reviewLeads.length}</span>
+            <span className="text-xs font-semibold text-[#D97706]">Inbound</span>
+          </div>
+          <p className="mt-1 text-xs text-[#64748B]">Hospital registrations & inquiries awaiting qualification</p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#F59E0B] to-[#FBBF24] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate("opportunities")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-4 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(239,68,68,0.08)] hover:border-[#FECACA]"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#475569]">Overdue follow-ups</span>
-            <AlertTriangle className="h-4 w-4 text-[#991B1B]" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">SLA Overdue / Due</span>
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626]">
+              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            </div>
           </div>
-          <div className={`mt-2 font-display text-2xl font-semibold ${overdueOpps.length > 0 ? "text-[#991B1B]" : "text-[#0E1B2A]"}`}>
-            {overdueOpps.length}
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className={`font-display text-3xl font-extrabold tracking-tight ${overdueOpps.length > 0 ? "text-[#DC2626]" : "text-[#0F172A]"}`}>
+              {overdueOpps.length}
+            </span>
+            <span className={`text-xs font-semibold ${overdueOpps.length > 0 ? "text-[#DC2626]" : "text-[#059669]"}`}>
+              {overdueOpps.length > 0 ? "Attention required" : "On schedule"}
+            </span>
           </div>
-          <p className="mt-1 text-xs text-[#475569]">Deals past expected response window</p>
+          <p className="mt-1 text-xs text-[#64748B]">48h SLA / 96h escalation threshold tracker</p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#EF4444] to-[#F87171] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
-        <div className="rounded-xl border border-[#E4E7EC] bg-white p-4">
+        <div className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#475569]">Team availability alerts</span>
-            <ClipboardCheck className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">Active Reps / Availability</span>
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#059669]">
+              <ClipboardCheck className="h-5 w-5" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">
-            {unavailableOrFullReps.length}
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">
+              {reps.filter((r) => r.availability === "available").length}
+            </span>
+            <span className="text-xs font-semibold text-[#64748B]">of {reps.length} active</span>
           </div>
-          <p className="mt-1 text-xs text-[#475569]">Reps out of office or at max capacity</p>
+          <p className="mt-1 text-xs text-[#64748B]">{unavailableOrFullReps.length} reps full or out of office</p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#10B981] to-[#34D399] opacity-100"></div>
         </div>
       </div>
 
