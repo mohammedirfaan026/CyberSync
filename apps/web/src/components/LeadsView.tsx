@@ -121,13 +121,17 @@ export function LeadsView({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [createNewOrganization, setCreateNewOrganization] = useState(false);
 
   // Edit / complete missing details form
   const [editForm, setEditForm] = useState({
     organization_name: "",
     contact_name: "",
+    city: "",
     department: "",
     product: "",
+    segment: "",
+    territory: "",
     intent: "",
     urgency: "",
     estimated_value: "",
@@ -146,16 +150,16 @@ export function LeadsView({
     contact_name: "",
     email: "",
     phone: "",
-    city: "Bengaluru",
-    territory: "BLR-CENTRAL",
-    segment: "hospital",
+    city: "",
+    territory: "",
+    segment: "",
     department: "",
-    product: "OncoTrace Diagnostic Suite",
-    intent: "quotation_request",
-    urgency: "immediate",
+    product: "",
+    intent: "product_inquiry",
+    urgency: "exploratory",
     estimated_value: "",
-    consent_email: true,
-    consent_phone: true,
+    consent_email: false,
+    consent_phone: false,
     notes: "",
   });
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -197,12 +201,16 @@ export function LeadsView({
         setEditForm({
           organization_name: res.organization_name || res.raw_organization_name || "",
           contact_name: res.contact_name || "",
+          city: res.city || "",
           department: res.department || "",
           product: res.product || "",
+          segment: res.segment || "",
+          territory: res.territory || "",
           intent: res.intent || "product_inquiry",
           urgency: res.urgency || "this_quarter",
           estimated_value: res.estimated_value ? String(res.estimated_value) : "",
         });
+        setCreateNewOrganization(!res.organization_id && (res.candidate_matches?.length ?? 0) === 0);
       } catch (err) {
         setError(err instanceof ApiClientError ? err.message : "Could not load inquiry details.");
       } finally {
@@ -748,12 +756,16 @@ export function LeadsView({
                     field_corrections: {
                       raw_organization_name: editForm.organization_name,
                       raw_contact_name: editForm.contact_name,
+                      raw_city: editForm.city,
                       department: editForm.department,
                       product: editForm.product,
+                      segment: editForm.segment,
+                      territory: editForm.territory,
                       intent: editForm.intent,
                       urgency: editForm.urgency,
                       estimated_value: editForm.estimated_value ? Number(editForm.estimated_value) : undefined,
                     },
+                    create_new_organization: createNewOrganization,
                   });
                 }}
                 className="space-y-3"
@@ -787,6 +799,15 @@ export function LeadsView({
                     />
                   </div>
                   <div>
+                    <label className="block text-xs font-medium text-[#475569]">City</label>
+                    <input
+                      type="text"
+                      value={editForm.city}
+                      onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                    />
+                  </div>
+                  <div>
                     <label className="block text-xs font-medium text-[#475569]">Product</label>
                     <input
                       type="text"
@@ -794,6 +815,20 @@ export function LeadsView({
                       onChange={(e) => setEditForm({ ...editForm, product: e.target.value })}
                       className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Customer type</label>
+                    <select value={editForm.segment} onChange={(e) => setEditForm({ ...editForm, segment: e.target.value })} className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm">
+                      <option value="">Select customer type</option>
+                      {Object.entries(SEGMENT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Sales territory</label>
+                    <select value={editForm.territory} onChange={(e) => setEditForm({ ...editForm, territory: e.target.value })} className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm">
+                      <option value="">Select territory</option>
+                      {Object.entries(TERRITORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-[#475569]">Buyer request</label>
@@ -825,9 +860,16 @@ export function LeadsView({
                   </div>
                 </div>
 
+                {!detail.organization_id && isManagerOrOps && (
+                  <label className="flex items-start gap-2 rounded-lg border border-[#BFE3DC] bg-[#EAF4F2]/50 p-3 text-xs text-[#0B5B53]">
+                    <input type="checkbox" checked={createNewOrganization} onChange={(e) => setCreateNewOrganization(e.target.checked)} className="mt-0.5" />
+                    <span><strong>Create a new organization record</strong><br />Use this only after confirming this is not an existing hospital or clinic.</span>
+                  </label>
+                )}
+
                 {isManagerOrOps && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                    <Button
+                    {!detail.opportunity_id && <Button
                       type="button"
                       variant="ghost"
                       size="sm"
@@ -835,7 +877,7 @@ export function LeadsView({
                       onClick={() => handleResolve("mark_nurture")}
                     >
                       Return to review
-                    </Button>
+                    </Button>}
                     <Button type="submit" variant="primary" size="sm" loading={busy}>
                       Save & refresh score
                     </Button>
@@ -965,8 +1007,16 @@ export function LeadsView({
                       contact_name: "Dr. Nandini Deshpande",
                       email: "n.deshpande@apexhospital.in",
                       phone: "+91-9845100401",
+                      city: "Bengaluru",
+                      territory: "BLR-CENTRAL",
+                      segment: "hospital",
                       department: "Medical Oncology",
+                      product: "OncoTrace Diagnostic Suite",
+                      intent: "quotation_request",
+                      urgency: "immediate",
                       estimated_value: "2850000",
+                      consent_email: true,
+                      consent_phone: true,
                       notes: "Requested oncology diagnostics pricing during the Bengaluru medical summit.",
                     })
                   }
@@ -1007,10 +1057,12 @@ export function LeadsView({
                   className="min-h-[42px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
                 />
                 <select
+                  aria-label="Sales territory"
                   value={quickForm.territory}
                   onChange={(e) => setQuickForm({ ...quickForm, territory: e.target.value })}
                   className="min-h-[42px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
                 >
+                  <option value="">Territory not confirmed</option>
                   {Object.entries(TERRITORY_LABELS).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}

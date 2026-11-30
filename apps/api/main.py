@@ -517,13 +517,23 @@ def track_public_inquiry(form_key: str, req: PublicTrackingRequest, response: Re
     if pair is None:
         raise api_error(404, "inquiry_not_found", "No inquiry matches that tracking code.")
     receipt, lead = pair
+    # A receipt can belong to a repeat submission. Customer tracking always
+    # follows the primary inquiry so it never reports a live deal as closed.
+    effective_lead = lead
+    if lead.status == "duplicate" and lead.canonical_lead_id:
+        canonical = db.scalar(select(Lead).where(
+            Lead.tenant_id == form.tenant_id,
+            Lead.id == lead.canonical_lead_id,
+        ))
+        if canonical is not None:
+            effective_lead = canonical
     opportunity = db.scalar(select(Opportunity).where(
-        Opportunity.tenant_id == form.tenant_id, Opportunity.originating_lead_id == lead.id,
+        Opportunity.tenant_id == form.tenant_id, Opportunity.originating_lead_id == effective_lead.id,
     ))
     public_status = "submitted"
-    if lead.status in {"review", "ready", "nurture"}:
+    if effective_lead.status in {"review", "ready", "nurture"}:
         public_status = "under_review"
-    elif lead.status in {"duplicate", "disqualified"}:
+    elif effective_lead.status == "disqualified":
         public_status = "closed"
     if opportunity is not None:
         owner = db.scalar(select(Assignment.id).where(
