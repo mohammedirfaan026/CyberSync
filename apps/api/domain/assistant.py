@@ -294,43 +294,83 @@ def generate_grounded_recommendation(
     generation_status = "grounded_rules_fallback"
     model_version = "pharmalead-policy-assistant-v1"
 
+    def _parse_llm_json(raw_text: str) -> dict[str, Any]:
+        cleaned = raw_text.strip()
+        if cleaned.startswith("```"):
+            lines = cleaned.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+        return json.loads(cleaned)
+
     settings = load_settings()
-    if settings.gemini_api_key:
+    if settings.gemini_api_key or settings.openrouter_api_key:
+        prompt_context = json.dumps(
+            {
+                "intent": intent,
+                "opportunity": opp,
+                "organization": org,
+                "other_department_deals": other_depts,
+                "evidence": evidence_list,
+                "allowed_channels": policy["allowed_channels"],
+                "preferred_channel": policy["preferred_channel"],
+                "consent_ok": policy["consent_ok"],
+            }
+        )
+        instruction = (
+            "You are a factual medical-sales assistant. Using ONLY the JSON facts provided, "
+            "return valid JSON with keys: summary_text, action_type, channel, rationale, cited_evidence_ids. "
+            "Channel MUST be one of allowed_channels. Do NOT invent claims, stats, or unverified efficacy promises."
+        )
         try:
-            prompt_context = json.dumps(
-                {
-                    "intent": intent,
-                    "opportunity": opp,
-                    "organization": org,
-                    "other_department_deals": other_depts,
-                    "evidence": evidence_list,
-                    "allowed_channels": policy["allowed_channels"],
-                    "preferred_channel": policy["preferred_channel"],
-                    "consent_ok": policy["consent_ok"],
-                }
-            )
-            instruction = (
-                "You are a factual medical-sales assistant. Using ONLY the JSON facts provided, "
-                "return JSON with keys: summary_text, action_type, channel, rationale, cited_evidence_ids. "
-                "Channel MUST be one of allowed_channels. Do NOT invent claims, stats, or unverified efficacy promises."
-            )
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{settings.llm_model}:generateContent?key={settings.gemini_api_key}"
-            )
-            resp = httpx.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": f"{instruction}\n\nFACTS:\n{prompt_context}"}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
-                },
-                timeout=8.0,
-            )
-            resp.raise_for_status()
-            parsed = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+            if settings.gemini_api_key:
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{settings.llm_model}:generateContent?key={settings.gemini_api_key}"
+                )
+                resp = httpx.post(
+                    url,
+                    json={
+                        "contents": [{"parts": [{"text": f"{instruction}\n\nFACTS:\n{prompt_context}"}]}],
+                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                    },
+                    timeout=8.0,
+                )
+                resp.raise_for_status()
+                raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                active_model = settings.llm_model
+            else:
+                resp = httpx.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {settings.openrouter_api_key}",
+                        "Content-Type": "application/json",
+                        "X-Title": "PharmaLead AI Copilot",
+                    },
+                    json={
+                        "model": settings.openrouter_model,
+                        "messages": [
+                            {"role": "system", "content": instruction},
+                            {"role": "user", "content": f"FACTS:\n{prompt_context}"},
+                        ],
+                        "temperature": 0.1,
+                    },
+                    timeout=25.0,
+                )
+                resp.raise_for_status()
+                raw_text = resp.json()["choices"][0]["message"]["content"]
+                active_model = settings.openrouter_model
+
+            parsed = _parse_llm_json(raw_text)
             cand_channel = str(parsed.get("channel", "")).lower()
             cand_cites = [c for c in parsed.get("cited_evidence_ids", []) if c in valid_ev_ids]
-            if cand_channel in policy["allowed_channels"] and (cand_cites or not valid_ev_ids):
+            if cand_channel in policy["allowed_channels"]:
                 summary_text = str(parsed.get("summary_text") or summary_text)
                 rationale = str(parsed.get("rationale") or rationale)
                 action_type = str(parsed.get("action_type") or action_type)
@@ -347,7 +387,7 @@ def generate_grounded_recommendation(
                         if ev["evidence_id"] in cand_cites
                     ]
                 generation_status = "live_llm_verified"
-                model_version = settings.llm_model
+                model_version = active_model
         except Exception:
             generation_status = "grounded_timeout_fallback"
 

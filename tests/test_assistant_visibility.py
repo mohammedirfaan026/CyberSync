@@ -149,8 +149,9 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
     rep_a_hdr = _auth_header(api_client, REP_ANANYA_ID)
     mgr_hdr = _auth_header(api_client, MEM_MANAGER_ID)
 
-    # 1. Verify deterministic fallback (no GEMINI_API_KEY) for Rep A
+    # 1. Verify deterministic fallback (no LLM key) for Rep A
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     rep_fallback = api_client.post(
         "/v1/assistant/recommendations",
         json={"opportunity_id": ids["oncology_opp_id"], "intent": "summary"},
@@ -251,3 +252,62 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
     assert ids["lab_opp_id"] in other_ids
     assert ids["closed_opp_id"] not in other_ids
     assert "Cardiac Cath Lab" not in json.dumps(mgr_context)
+
+
+def test_openrouter_nemotron_adapter_enforces_record_visibility_and_parses_fenced_json(api_client, monkeypatch):
+    ids = _seed_hospital_three_deals()
+    rep_a_hdr = _auth_header(api_client, REP_ANANYA_ID)
+    captured_contexts: list[dict] = []
+
+    class _FakeOpenRouterResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "```json\n"
+                            + json.dumps(
+                                {
+                                    "summary_text": "OpenRouter summary grounded in permitted oncology records.",
+                                    "action_type": "schedule_product_discussion",
+                                    "channel": "phone",
+                                    "rationale": "Verified phone consent for Medical Oncology.",
+                                    "cited_evidence_ids": [],
+                                }
+                            )
+                            + "\n```"
+                        }
+                    }
+                ]
+            }
+
+    def fake_openrouter_post(url, *, headers: dict, json: dict, timeout: float):
+        assert url == "https://openrouter.ai/api/v1/chat/completions"
+        assert headers["Authorization"] == "Bearer stub-openrouter-key"
+        assert json["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        user_msg = json["messages"][1]["content"]
+        _, facts_json = user_msg.split("FACTS:\n", 1)
+        captured_contexts.append(__import__("json").loads(facts_json))
+        return _FakeOpenRouterResp()
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "stub-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
+    monkeypatch.setattr(httpx, "post", fake_openrouter_post)
+
+    res = api_client.post(
+        "/v1/assistant/recommendations",
+        json={"opportunity_id": ids["oncology_opp_id"], "intent": "summary"},
+        headers=rep_a_hdr,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["generation_status"] == "live_llm_verified"
+    assert body["model_version"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
+    assert len(captured_contexts) == 1
+    assert captured_contexts[0]["other_department_deals"] == []
+    assert "Central Pathology Lab" not in __import__("json").dumps(captured_contexts[0])
+    assert "Cardiac Cath Lab" not in __import__("json").dumps(captured_contexts[0])
