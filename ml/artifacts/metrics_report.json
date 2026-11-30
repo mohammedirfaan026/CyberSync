@@ -111,9 +111,9 @@
     }
   ],
   "cpu_measurements": {
-    "training_seconds": 0.1076,
-    "prediction_p50_ms": 3.416,
-    "prediction_p95_ms": 4.074,
+    "training_seconds": 0.1321,
+    "prediction_p50_ms": 5.745,
+    "prediction_p95_ms": 9.294,
     "timed_predictions": 40
   },
   "quality_assessment": "Regularized logistic regression improves Brier score and ranking (ROC-AUC / Average Precision) over the training-prevalence baseline on unseen organizations in the latest time window."
