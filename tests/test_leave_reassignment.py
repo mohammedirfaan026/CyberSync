@@ -145,8 +145,8 @@ def _login_profile(client: TestClient, role: str, tenant_id: str | None = None) 
 
 def test_leave_workflow_api_history_audit_stale_preview_and_reassignment():
     with TestClient(app) as client:
-        client.post("/v1/demo/reset")
         mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
         rep_tok, rep_prof = _login_profile(client, "rep", tenant_id=mgr["tenant_id"])
         lead_tok, _ = _login_profile(client, "leadership", tenant_id=mgr["tenant_id"])
 
@@ -278,8 +278,8 @@ def test_e2e_two_reps_on_leave_four_opps_with_adjacent_backup_and_exception():
     manager commits plan -> assignment history and new owners are persisted.
     """
     with TestClient(app) as client:
-        client.post("/v1/demo/reset")
         mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
 
         # Prepare 2 reps with 4 open assignments total, plus available capacity on remaining reps
         with db_mod.SessionLocal() as db:
@@ -340,8 +340,8 @@ def test_leave_preview_scope_excludes_preexisting_unassigned_and_accounts_for_ev
     and every affected opportunity appears exactly once in allocations or unassigned.
     """
     with TestClient(app) as client:
-        client.post("/v1/demo/reset")
         mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
 
         preexisting = client.get(
             "/v1/opportunities?unassigned_only=true", headers={"Authorization": f"Bearer {mgr_tok}"}
@@ -390,8 +390,8 @@ def test_authoritative_requeued_ids_used_even_when_reason_subset():
     exactly once in allocations or unassigned, even if reassignment_reason is only on a subset.
     """
     with TestClient(app) as client:
-        client.post("/v1/demo/reset")
         mgr_tok, _ = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
 
         team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
         target_rep = next(r for r in team_reps if r["availability"] == "available" and r["active_assignments"] >= 1)
