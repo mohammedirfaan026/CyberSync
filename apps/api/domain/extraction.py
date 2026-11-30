@@ -68,9 +68,10 @@ def extract_text_pages(raw_bytes: bytes, mime_or_ext: str) -> tuple[list[tuple[i
     lower = mime_or_ext.lower()
     if lower.endswith(".pdf") or "pdf" in lower:
         try:
-            doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
-            pages = [(i + 1, page.get_text("text")) for i, page in enumerate(doc)]
-            doc.close()
+            with pymupdf.open(stream=raw_bytes, filetype="pdf") as doc:
+                if doc.is_encrypted or doc.page_count > 30:
+                    return [], False
+                pages = [(i + 1, page.get_text("text")[:30_000]) for i, page in enumerate(doc)]
             has_text = any(txt.strip() for _, txt in pages)
             return pages, has_text
         except Exception:
@@ -158,10 +159,11 @@ def _maybe_llm_extract(full_text: str) -> dict[str, dict[str, str]] | None:
     try:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.llm_model}:generateContent?key={settings.gemini_api_key}"
+            f"{settings.llm_model}:generateContent"
         )
         resp = httpx.post(
             url,
+            headers={"x-goog-api-key": settings.gemini_api_key},
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0.0},

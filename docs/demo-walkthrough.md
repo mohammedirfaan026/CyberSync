@@ -24,6 +24,10 @@ Start the prototype using `./scripts/start_local.ps1`, open `http://localhost:30
    - Switch to **Rohan Deshmukh (Field Rep)** and open `Dr. Vikram Hegde Clinic`: ask the assistant for a next step and verify outbound email/phone is blocked with `Internal team task` because consent is missing.
 
 6. **4:15-6:00 | Time Simulator, Escalation & Management Overview**
-   - Switch to **Karthik Nair**, open `Sahyadri Diagnostic Centre (Clinical Biochemistry)`, and log a completed phone call with next follow-up in 5 days.
+   - Switch to **Karthik Nair**, open `Sahyadri Diagnostic Centre (Clinical Biochemistry)`, enter the call outcome, tick **Customer interaction completed**, and set the next follow-up to **In 7 days**.
    - Click **+3 Days** then **+1 Day** in the top Demo Simulator bar: verify `Bengaluru Cancer Care Centre (Radiation Oncology)` escalates to Manager **Siddharth Kulkarni**, while Karthik's control case stays `On schedule`.
    - Open **Overview**, click **Overdue / stalled deals** to drill down to the exact escalated record, and expand **View model evaluation** to inspect held-out Brier score, ROC-AUC, and calibration bins.
+
+For a separate outcome verification, choose an assigned opportunity as the sales manager, select **Closed (Won)** and submit a fictional purchase order reference. Reload the workspace and find the record under **Closed**. The current owner slot is released and the manager's analytics still credit the representative at closure.
+
+[Verified close-won screen with fictional data](demo-close-won.png)

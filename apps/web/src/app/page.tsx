@@ -2,9 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, ApiClientError } from "@/lib/api";
+import { hostedIdentity, hostedIdentityEnabled } from "@/lib/identity";
 import { DemoProfile, NotificationItem, UserSession } from "@/lib/types";
 import { AppShell, NavDestination } from "@/components/AppShell";
 import { HomeTodayView } from "@/components/HomeTodayView";
+import { ManagerDashboard } from "@/components/ManagerDashboard";
+import { ApprovalCentre, CompanyDirectory, FollowupsView, RepresentativesView } from "@/components/WorkspaceDirectories";
 import { LeadsView } from "@/components/LeadsView";
 import { OpportunitiesView } from "@/components/OpportunitiesView";
 import { AssignmentsView } from "@/components/AssignmentsView";
@@ -21,6 +24,7 @@ export default function HomePage() {
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<NavDestination>("today");
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [leadPreset, setLeadPreset] = useState({ status: "all", query: "", intake: false, csv: false, revision: 0 });
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -28,6 +32,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   const loginAs = useCallback(async (membershipId: string) => {
     const loginRes = await apiFetch<{ access_token: string; user: UserSession }>("/v1/auth/login", {
@@ -43,8 +48,8 @@ export default function HomePage() {
     const defaultTab: Record<string, NavDestination> = {
       rep: "today",
       manager: "today",
-      operations: "leads",
-      leadership: "insights",
+      operations: "today",
+      leadership: "today",
       admin: "today",
     };
     setActiveTab(defaultTab[loginRes.user.role] || "today");
@@ -72,6 +77,10 @@ export default function HomePage() {
     async function init() {
       setLoading(true);
       setError(null);
+      if (hostedIdentityEnabled) {
+        setLoading(false);
+        return;
+      }
       try {
         const profRes = await apiFetch<{ profiles: DemoProfile[] }>("/v1/auth/demo-profiles");
         setProfiles(profRes.profiles);
@@ -97,6 +106,53 @@ export default function HomePage() {
     }
     init();
   }, [loginAs, refreshNotifications]);
+
+  useEffect(() => {
+    if (!hostedIdentity) return;
+    const { data: { subscription } } = hostedIdentity.auth.onAuthStateChange((event, session) => {
+      if (event === "TOKEN_REFRESHED") setToken(session?.access_token ?? null);
+      if (event === "SIGNED_OUT") {
+        setToken(null);
+        setUser(null);
+        setNotifications([]);
+        setUnreadCount(0);
+        setSelectedOppId(null);
+        setSelectedLeadId(null);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleSignIn = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!hostedIdentity) return;
+    const form = new FormData(event.currentTarget);
+    setSigningIn(true);
+    setError(null);
+    try {
+      const { data, error: providerError } = await hostedIdentity.auth.signInWithPassword({
+        email: String(form.get("email") ?? ""),
+        password: String(form.get("password") ?? ""),
+      });
+      if (providerError || !data.session) throw new Error("Could not sign in. Check your credentials and try again.");
+      const accessToken = data.session.access_token;
+      const profile = await apiFetch<UserSession>("/v1/auth/me", { token: accessToken });
+      setUser(profile);
+      setToken(accessToken);
+      setActiveTab("today");
+      await refreshNotifications(accessToken);
+    } catch (err) {
+      await hostedIdentity.auth.signOut({ scope: "local" });
+      setError(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    const result = await hostedIdentity?.auth.signOut({ scope: "local" });
+    if (result?.error) setError("Could not sign out of the identity provider. Try again.");
+  };
 
   const handleSwitchProfile = async (membershipId: string) => {
     setError(null);
@@ -199,6 +255,23 @@ export default function HomePage() {
     setRefreshTick((t) => t + 1);
   };
 
+  const openLeads = (status = "all", intake = false, query = "", csv = false, leadId: string | null = null) => {
+    setLeadPreset((previous) => ({ status, intake, query, csv, revision: previous.revision + 1 }));
+    setSelectedLeadId(leadId);
+    setActiveTab("leads");
+  };
+  const navigate = (tab: NavDestination) => {
+    if (tab === "leads") openLeads();
+    else {
+      if (tab === "opportunities") setSelectedOppId(null);
+      setActiveTab(tab);
+    }
+  };
+  const openOpportunity = (id: string) => {
+    setSelectedOppId(id);
+    setActiveTab("opportunities");
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] p-6 sm:p-10">
@@ -206,6 +279,22 @@ export default function HomePage() {
           <LoadingSkeleton label="Preparing PharmaLead workspace..." />
         </div>
       </div>
+    );
+  }
+
+  if (hostedIdentityEnabled && (!user || !token)) {
+    return (
+      <main className="mx-auto max-w-md space-y-5 px-6 py-16">
+        <h1 className="text-2xl font-bold">Sign in to PharmaLead</h1>
+        {error && <p role="alert" className="text-red-800">{error}</p>}
+        {hostedIdentity ? (
+          <form onSubmit={handleSignIn} className="space-y-4">
+            <label className="block">Work email<input className="block w-full rounded border p-2" name="email" type="email" autoComplete="username" required /></label>
+            <label className="block">Password<input className="block w-full rounded border p-2" name="password" type="password" autoComplete="current-password" required /></label>
+            <Button type="submit" disabled={signingIn}>{signingIn ? "Signing in…" : "Sign in"}</Button>
+          </form>
+        ) : <p>Workspace identity configuration is missing.</p>}
+      </main>
     );
   }
 
@@ -237,8 +326,10 @@ export default function HomePage() {
       user={user}
       profiles={profiles}
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={navigate}
+      onSearchLeads={(query) => openLeads("all", false, query)}
       onSwitchProfile={handleSwitchProfile}
+      onSignOut={hostedIdentityEnabled ? handleSignOut : undefined}
       notifications={notifications}
       unreadCount={unreadCount}
       onMarkRead={handleMarkRead}
@@ -253,27 +344,24 @@ export default function HomePage() {
         </div>
       )}
 
-      {activeTab === "today" && (
+      {activeTab === "today" && (user.role === "rep" ? (
         <HomeTodayView
           key={`today-${viewKey}`}
           token={token}
           user={user}
-          onNavigate={setActiveTab}
+          onNavigate={navigate}
           onOpenOpportunity={(oppId) => {
             setSelectedOppId(oppId);
             setActiveTab("opportunities");
           }}
-          onOpenLead={(leadId) => {
-            setSelectedLeadId(leadId);
-            setActiveTab("leads");
-          }}
+          onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)}
           onDataChanged={bumpRefresh}
         />
-      )}
+      ) : <ManagerDashboard key={`manager-${viewKey}`} token={token} user={user} onNavigate={navigate} onLeads={openLeads} onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)} onOpenOpportunity={openOpportunity} />)}
 
       {activeTab === "leads" && (
         <LeadsView
-          key={`leads-${viewKey}`}
+          key={`leads-${user.membership_id}-${leadPreset.revision}`}
           token={token}
           role={user.role}
           selectedLeadId={selectedLeadId}
@@ -284,6 +372,10 @@ export default function HomePage() {
           }}
           onNavigate={setActiveTab}
           onDataChanged={bumpRefresh}
+          initialStatus={leadPreset.status}
+          initialSearch={leadPreset.query}
+          openIntake={leadPreset.intake}
+          initialIntakeTab={leadPreset.csv ? "csv" : "quick"}
         />
       )}
 
@@ -294,10 +386,7 @@ export default function HomePage() {
           role={user.role}
           selectedOppId={selectedOppId}
           onSelectOpp={setSelectedOppId}
-          onOpenLead={(leadId) => {
-            setSelectedLeadId(leadId);
-            setActiveTab("leads");
-          }}
+          onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)}
           onNavigate={setActiveTab}
           onDataChanged={bumpRefresh}
         />
@@ -305,13 +394,18 @@ export default function HomePage() {
 
       {activeTab === "assignments" && (
         <AssignmentsView
-          key={`assign-${viewKey}`}
+          key={`assign-${user.membership_id}`}
           token={token}
           role={user.role}
           onCommitted={bumpRefresh}
           onNavigate={setActiveTab}
         />
       )}
+
+      {activeTab === "followups" && <FollowupsView key={`followups-${viewKey}`} token={token} user={user} onOpen={openOpportunity} />}
+      {activeTab === "approvals" && <ApprovalCentre key={`approvals-${viewKey}`} token={token} onNavigate={navigate} onLead={(id) => openLeads("all", false, "", false, id)} onQueue={() => openLeads("pending")} />}
+      {activeTab === "representatives" && <RepresentativesView key={`representatives-${viewKey}`} token={token} role={user.role} />}
+      {activeTab === "company" && <CompanyDirectory key={`company-${viewKey}`} token={token} user={user} onNavigate={navigate} onImport={() => openLeads("all", true, "", true)} />}
 
       {activeTab === "insights" && (
         <InsightsView

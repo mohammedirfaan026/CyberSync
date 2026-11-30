@@ -124,6 +124,7 @@ export interface LeadItem {
   } | null;
   candidate_matches: CandidateMatch[];
   opportunity_id: string | null;
+  assigned_representative?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -180,6 +181,7 @@ export interface OpportunityItem {
   territory: string;
   stage: string;
   close_reason: string | null;
+  closure_evidence?: { kind: string; reference: string } | null;
   amount: number | null;
   currency: string;
   priority_score: number;
@@ -338,6 +340,13 @@ export interface RoutingPreviewResponse {
 
 export interface AnalyticsOverview {
   as_of: string;
+  dashboard: {
+    acquisition: Array<{ date: string; count: number }>;
+    status_counts: Record<string, number>;
+    opportunities_from_leads: number;
+    won_from_leads: number;
+    new_leads: number;
+  };
   funnel: {
     raw_submissions: number;
     repeat_duplicates: number;

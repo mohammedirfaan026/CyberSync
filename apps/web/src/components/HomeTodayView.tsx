@@ -73,6 +73,7 @@ export function HomeTodayView({
   const [quickOpp, setQuickOpp] = useState<OpportunityItem | null>(null);
   const [quickKind, setQuickKind] = useState<"call" | "email" | "meeting" | "note">("call");
   const [quickNote, setQuickNote] = useState("");
+  const [quickCompleted, setQuickCompleted] = useState(false);
   const [quickNextDays, setQuickNextDays] = useState("2");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
@@ -144,34 +145,29 @@ export function HomeTodayView({
     setQuickOpp(opp);
     setQuickKind("call");
     setQuickNote("");
+    setQuickCompleted(false);
     setQuickNextDays("2");
     setQuickError(null);
   };
 
   const submitQuickLog = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickOpp) return;
+    if (!quickOpp || quickNote.trim().length < 2) return;
     setQuickBusy(true);
     setQuickError(null);
-    const defaultNotes: Record<string, string> = {
-      call: `Completed follow-up call with ${quickOpp.contact_name || quickOpp.organization_name}.`,
-      email: `Sent requested product details to ${quickOpp.contact_name || quickOpp.organization_name}.`,
-      meeting: `Completed on-site or virtual review with ${quickOpp.department || quickOpp.organization_name}.`,
-      note: `Updated follow-up progress for ${quickOpp.organization_name}.`,
-    };
+    const completed = quickKind !== "note" && quickCompleted;
     try {
       await apiFetch(`/v1/opportunities/${quickOpp.id}/activities`, {
         method: "POST",
         token,
         body: {
           kind: quickKind,
-          completed: true,
-          note: quickNote.trim() || defaultNotes[quickKind],
-          next_followup_days: Number(quickNextDays || 2),
-          expected_due_version: quickOpp.due_version,
+          is_completed_interaction: completed,
+          note: quickNote.trim(),
+          next_followup_days: completed ? Number(quickNextDays) : undefined,
         },
       });
-      setQuickSuccess(`Interaction saved for ${quickOpp.organization_name}. Follow-up updated.`);
+      setQuickSuccess(completed ? "Customer interaction saved and follow-up scheduled." : "Activity saved.");
       setQuickOpp(null);
       await loadData();
       onDataChanged();
@@ -514,10 +510,13 @@ export function HomeTodayView({
 
               <div>
                 <label htmlFor="quick-log-note" className="block text-xs font-semibold text-[#0E1B2A]">
-                  What happened? (optional for quick log)
+                  What happened?
                 </label>
                 <textarea
                   id="quick-log-note"
+                  required
+                  minLength={2}
+                  maxLength={2000}
                   rows={3}
                   value={quickNote}
                   onChange={(e) => setQuickNote(e.target.value)}
@@ -526,12 +525,14 @@ export function HomeTodayView({
                 />
               </div>
 
+              {quickKind !== "note" && <label className="crm-checkbox"><input type="checkbox" checked={quickCompleted} onChange={(event) => setQuickCompleted(event.target.checked)} />Customer interaction completed</label>}
               <div>
                 <label htmlFor="quick-next-days" className="block text-xs font-semibold text-[#0E1B2A]">
                   Schedule next follow-up
                 </label>
                 <select
                   id="quick-next-days"
+                  disabled={!quickCompleted || quickKind === "note"}
                   value={quickNextDays}
                   onChange={(e) => setQuickNextDays(e.target.value)}
                   className="mt-1.5 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#0E1B2A]"

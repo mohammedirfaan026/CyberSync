@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -6,8 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY apps/api/requirements.txt ./apps/api/requirements.txt
-RUN pip install --upgrade pip && pip install -r apps/api/requirements.txt
+COPY apps/api/requirements.lock.txt ./apps/api/requirements.lock.txt
+RUN pip install -r apps/api/requirements.lock.txt
 
 COPY apps/api ./apps/api
 COPY ml ./ml

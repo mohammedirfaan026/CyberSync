@@ -1,5 +1,5 @@
 {
-  "model_version": "conversion_logreg_v1.0.0",
+  "model_version": "conversion_logreg_v1.1.0",
   "algorithm": "Regularized LogisticRegression + StandardScaler + OneHotEncoder",
   "horizon_days": 60,
   "label_rule": "Binary outcome won_within_60d = 1 if the opportunity closed as 'won' within 60 days from qualified_at; 0 if lost or still open past day 60. Records younger than 60 days at snapshot_date are excluded from evaluation as immature.",

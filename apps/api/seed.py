@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from ml.predictor import build_qualification_features, predict_conversion_60d
@@ -13,6 +13,7 @@ from apps.api.domain.scoring import DEFAULT_POLICY, compute_confidence_score, co
 from apps.api.models import (
     Activity,
     Assignment,
+    Base,
     Contact,
     Lead,
     LeadEvidence,
@@ -47,6 +48,9 @@ OTHER_TENANT_LEAD_ID = "20000000-0000-4000-8000-000000000099"
 def seed_database(db: Session) -> None:
     existing = db.execute(select(Tenant).where(Tenant.id == TENANT_DEMO_ID)).scalar_one_or_none()
     if existing is not None:
+        fixture = db.get(Tenant, TENANT_ISOLATED_ID)
+        if fixture and db.get(Membership, MEM_OTHER_TENANT_MGR_ID):
+            fixture.is_demo = True
         return
 
     base_now = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
@@ -65,7 +69,7 @@ def seed_database(db: Session) -> None:
     other_tenant = Tenant(
         id=TENANT_ISOLATED_ID,
         name="MedVantage West",
-        is_demo=False,
+        is_demo=True,
         policy_json=DEFAULT_POLICY,
         policy_version=1,
         demo_clock_offset_hours=0.0,
@@ -797,3 +801,23 @@ def seed_database(db: Session) -> None:
     )
 
     db.commit()
+
+
+def reset_seeded_demo_tenant(db: Session) -> None:
+    """Restore the primary fixture while preserving every unrelated tenant."""
+    fixture_engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(fixture_engine)
+        with Session(fixture_engine) as fixture:
+            seed_database(fixture)
+            tables = Base.metadata.sorted_tables
+            for table in reversed(tables):
+                tenant_column = table.c.id if table is Tenant.__table__ else table.c.tenant_id
+                db.execute(table.delete().where(tenant_column == TENANT_DEMO_ID))
+            for table in tables:
+                tenant_column = table.c.id if table is Tenant.__table__ else table.c.tenant_id
+                rows = fixture.execute(select(table).where(tenant_column == TENANT_DEMO_ID)).mappings().all()
+                if rows:
+                    db.execute(table.insert(), [dict(row) for row in rows])
+    finally:
+        fixture_engine.dispose()

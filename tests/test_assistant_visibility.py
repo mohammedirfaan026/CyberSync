@@ -149,9 +149,8 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
     rep_a_hdr = _auth_header(api_client, REP_ANANYA_ID)
     mgr_hdr = _auth_header(api_client, MEM_MANAGER_ID)
 
-    # 1. Verify deterministic fallback (no LLM key) for Rep A
+    # 1. Verify deterministic fallback (no GEMINI_API_KEY) for Rep A
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     rep_fallback = api_client.post(
         "/v1/assistant/recommendations",
         json={"opportunity_id": ids["oncology_opp_id"], "intent": "summary"},
@@ -199,7 +198,7 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
                 ]
             }
 
-    def fake_post(url, *, json: dict, timeout: float):
+    def fake_post(url, *, json: dict, timeout: float, headers: dict):
         text_prompt = json["contents"][0]["parts"][0]["text"]
         _, facts_json = text_prompt.split("FACTS:\n", 1)
         captured_payloads.append(__import__("json").loads(facts_json))
@@ -254,60 +253,58 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
     assert "Cardiac Cath Lab" not in json.dumps(mgr_context)
 
 
-def test_openrouter_nemotron_adapter_enforces_record_visibility_and_parses_fenced_json(api_client, monkeypatch):
+def test_assistant_uses_configured_openrouter_chat_model(api_client, monkeypatch):
     ids = _seed_hospital_three_deals()
-    rep_a_hdr = _auth_header(api_client, REP_ANANYA_ID)
-    captured_contexts: list[dict] = []
+    headers = _auth_header(api_client, REP_ANANYA_ID)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "stub-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", "example/chat-model")
+    captured: dict[str, object] = {}
+    loads_json = json.loads
 
-    class _FakeOpenRouterResp:
+    class _FakeResp:
         def raise_for_status(self):
             return None
 
         def json(self):
+            evidence_id = captured["facts"]["evidence"][0]["evidence_id"]
             return {
                 "choices": [
                     {
                         "message": {
-                            "content": "```json\n"
-                            + json.dumps(
+                            "content": "```json\n" + json.dumps(
                                 {
-                                    "summary_text": "OpenRouter summary grounded in permitted oncology records.",
-                                    "action_type": "schedule_product_discussion",
+                                    "summary_text": "Stubbed OpenRouter summary.",
+                                    "action_type": "review_brief_and_prepare",
                                     "channel": "phone",
-                                    "rationale": "Verified phone consent for Medical Oncology.",
-                                    "cited_evidence_ids": [],
+                                    "rationale": "Prepare the authorized product discussion.",
+                                    "cited_evidence_ids": [evidence_id],
                                 }
-                            )
-                            + "\n```"
+                            ) + "\n```"
                         }
                     }
                 ]
             }
 
-    def fake_openrouter_post(url, *, headers: dict, json: dict, timeout: float):
+    def fake_post(url, *, json: dict, timeout: float, headers: dict):
         assert url == "https://openrouter.ai/api/v1/chat/completions"
         assert headers["Authorization"] == "Bearer stub-openrouter-key"
-        assert json["model"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
-        user_msg = json["messages"][1]["content"]
-        _, facts_json = user_msg.split("FACTS:\n", 1)
-        captured_contexts.append(__import__("json").loads(facts_json))
-        return _FakeOpenRouterResp()
+        captured["request"] = json
+        captured["facts"] = loads_json(json["messages"][1]["content"].split("FACTS:\n", 1)[1])
+        return _FakeResp()
 
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "stub-openrouter-key")
-    monkeypatch.setenv("OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free")
-    monkeypatch.setattr(httpx, "post", fake_openrouter_post)
-
-    res = api_client.post(
+    monkeypatch.setattr(httpx, "post", fake_post)
+    response = api_client.post(
         "/v1/assistant/recommendations",
         json={"opportunity_id": ids["oncology_opp_id"], "intent": "summary"},
-        headers=rep_a_hdr,
+        headers=headers,
     )
-    assert res.status_code == 200
-    body = res.json()
-    assert body["generation_status"] == "live_llm_verified"
-    assert body["model_version"] == "nvidia/nemotron-3-ultra-550b-a55b:free"
-    assert len(captured_contexts) == 1
-    assert captured_contexts[0]["other_department_deals"] == []
-    assert "Central Pathology Lab" not in __import__("json").dumps(captured_contexts[0])
-    assert "Cardiac Cath Lab" not in __import__("json").dumps(captured_contexts[0])
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["generation_status"] == "live_llm_suggestion"
+    assert result["model_version"] == "example/chat-model"
+    assert result["summary_text"] == "Stubbed OpenRouter summary."
+    assert captured["request"]["model"] == "example/chat-model"
+    assert captured["facts"]["opportunity"]["id"] == ids["oncology_opp_id"]
+    assert captured["facts"]["other_department_deals"] == []

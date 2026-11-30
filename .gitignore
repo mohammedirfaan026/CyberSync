@@ -8,6 +8,8 @@ venv/
 
 # Local SQLite and private upload storage
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 apps/api/storage/
@@ -24,6 +26,7 @@ apps/web/.next/
 apps/web/out/
 node_modules/
 .next/
+*.tsbuildinfo
 
 # Logs / OS
 *.log

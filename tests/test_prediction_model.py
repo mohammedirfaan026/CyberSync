@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime, timedelta
 
 from ml.generator import CohortConfig, generate_synthetic_cohort
 from ml.predictor import build_qualification_features, predict_conversion_60d
@@ -23,6 +24,10 @@ def test_synthetic_split_disjoint_orgs_and_chronological_cutoff():
     assert splits["excluded_immature"] > 0
     assert splits["train_df"]["qualified_at"].max() <= splits["val_df"]["qualified_at"].min()
     assert splits["val_df"]["qualified_at"].max() <= splits["test_df"]["qualified_at"].min()
+    for previous, current in (("train_df", "val_df"), ("val_df", "test_df")):
+        last = datetime.fromisoformat(splits[previous]["qualified_at"].max())
+        first = datetime.fromisoformat(splits[current]["qualified_at"].min())
+        assert last + timedelta(days=60) < first
 
 
 def test_model_artifact_beats_baseline_and_handles_missing_artifact(tmp_path: Path):
@@ -30,6 +35,7 @@ def test_model_artifact_beats_baseline_and_handles_missing_artifact(tmp_path: Pa
     assert report["held_out_test"]["model"]["brier_score"] < report["held_out_test"]["baseline_training_prevalence"]["brier_score"]
     assert 0.0 < report["held_out_test"]["model"]["roc_auc"] <= 1.0
     assert len(report["calibration_bins"]) >= 4
+    assert sum(row["count"] for row in report["calibration_bins"]) == report["split_summary"]["test_samples"]
 
     feats = build_qualification_features(
         segment="hospital",
