@@ -1,0 +1,77 @@
+{
+  "model_version": "conversion_logreg_v1.0.0",
+  "training_label": "Simulated estimate \u00b7 synthetic training data",
+  "horizon_days": 60,
+  "seed": 20261130,
+  "selected_C": 1.0,
+  "split_summary": {
+    "total_generated": 4200,
+    "excluded_immature_lt_60d": 549,
+    "excluded_cross_window_org_rows": 1853,
+    "train_samples": 1544,
+    "validation_samples": 114,
+    "test_samples": 140,
+    "train_organizations": 195,
+    "validation_organizations": 50,
+    "test_organizations": 55,
+    "train_time_range": [
+      "2025-10-06T00:09:19.083726+00:00",
+      "2026-05-31T00:02:58.252871+00:00"
+    ],
+    "test_time_range": [
+      "2026-07-27T08:34:13.473092+00:00",
+      "2026-09-30T20:19:34.852878+00:00"
+    ]
+  },
+  "held_out_test": {
+    "model": {
+      "prevalence": 0.5786,
+      "brier_score": 0.1969,
+      "average_precision": 0.8252,
+      "roc_auc": 0.7606,
+      "mean_predicted": 0.5437
+    },
+    "baseline_training_prevalence": {
+      "prevalence": 0.5786,
+      "brier_score": 0.2443,
+      "average_precision": 0.5786,
+      "roc_auc": 0.5,
+      "mean_predicted": 0.5557
+    },
+    "brier_improvement": 0.0474,
+    "ap_lift": 0.2466
+  },
+  "calibration_bins": [
+    {
+      "bin": 1,
+      "predicted_mean": 0.2383,
+      "observed_rate": 0.1786,
+      "count": 28
+    },
+    {
+      "bin": 2,
+      "predicted_mean": 0.4096,
+      "observed_rate": 0.5714,
+      "count": 28
+    },
+    {
+      "bin": 3,
+      "predicted_mean": 0.5564,
+      "observed_rate": 0.5714,
+      "count": 28
+    },
+    {
+      "bin": 4,
+      "predicted_mean": 0.6898,
+      "observed_rate": 0.7143,
+      "count": 28
+    },
+    {
+      "bin": 5,
+      "predicted_mean": 0.8245,
+      "observed_rate": 0.8571,
+      "count": 28
+    }
+  ],
+  "quality_assessment": "Regularized logistic regression improves Brier score and ranking (ROC-AUC / Average Precision) over the training-prevalence baseline on unseen organizations in the latest time window."
+}

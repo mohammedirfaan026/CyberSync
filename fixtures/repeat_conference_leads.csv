@@ -1,0 +1,2 @@
+source,external_id,organization_name,contact_name,email,phone,city,territory,segment,department,product,therapy_area,intent,urgency,estimated_value,currency,consent_email,consent_phone,notes
+conference,CONF-BLR-ONCO-001,Apex Oncology & Multispecialty Hospital,Dr. Nandini Deshpande,n.deshpande@apexhospital.in,+91-9845100401,Bengaluru,BLR-CENTRAL,hospital,Medical Oncology,OncoTrace Diagnostic Suite,Oncology,quotation_request,immediate,2850000,INR,true,true,Repeat spreadsheet export from India Oncology Summit booth

@@ -1,0 +1,52 @@
+"""Application configuration loaded cleanly from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+API_DIR = Path(__file__).resolve().parent
+REPO_ROOT = API_DIR.parent.parent
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str
+    jwt_secret: str
+    jwt_issuer: str
+    jwt_audience: str
+    app_origin: str
+    demo_mode: bool
+    storage_dir: Path
+    model_path: Path
+    gemini_api_key: str
+    openai_api_key: str
+    llm_model: str
+
+
+def load_settings() -> Settings:
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    if not db_url:
+        db_file = API_DIR / "pharmalead_demo.db"
+        db_url = f"sqlite:///{db_file.as_posix()}"
+
+    storage_env = os.environ.get("STORAGE_DIR", "").strip()
+    storage_dir = Path(storage_env) if storage_env else (API_DIR / "storage")
+
+    model_env = os.environ.get("MODEL_PATH", "").strip()
+    model_path = Path(model_env) if model_env else (REPO_ROOT / "ml" / "artifacts" / "conversion_model_v1.joblib")
+
+    return Settings(
+        database_url=db_url,
+        jwt_secret=os.environ.get("JWT_SECRET", "pharmalead-local-demo-secret-key-2026"),
+        jwt_issuer=os.environ.get("JWT_ISSUER", "pharmalead-local"),
+        jwt_audience=os.environ.get("JWT_AUDIENCE", "pharmalead-api"),
+        app_origin=os.environ.get("APP_ORIGIN", "http://localhost:3000"),
+        demo_mode=os.environ.get("DEMO_MODE", "true").lower() in {"1", "true", "yes"},
+        storage_dir=storage_dir,
+        model_path=model_path,
+        gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
+        openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
+        llm_model=os.environ.get("LLM_MODEL", "gemini-2.5-flash").strip(),
+    )
