@@ -3,23 +3,28 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, ApiClientError } from "@/lib/api";
 import { DemoProfile, NotificationItem, UserSession } from "@/lib/types";
-import { AppShell, NavTab } from "@/components/AppShell";
-import { CaptureView } from "@/components/CaptureView";
-import { InboxView } from "@/components/InboxView";
-import { RoutingView } from "@/components/RoutingView";
-import { DealsView } from "@/components/DealsView";
-import { OverviewView } from "@/components/OverviewView";
+import { AppShell, NavDestination } from "@/components/AppShell";
+import { HomeTodayView } from "@/components/HomeTodayView";
+import { LeadsView } from "@/components/LeadsView";
+import { OpportunitiesView } from "@/components/OpportunitiesView";
+import { AssignmentsView } from "@/components/AssignmentsView";
+import { InsightsView } from "@/components/InsightsView";
+import { CopilotView } from "@/components/CopilotView";
+import { NotificationsView } from "@/components/NotificationsView";
 import { SettingsView } from "@/components/SettingsView";
+import { Button } from "@/components/ui/Button";
+import { ErrorState, LoadingSkeleton } from "@/components/ui/StateViews";
 
 export default function HomePage() {
   const [profiles, setProfiles] = useState<DemoProfile[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [activeTab, setActiveTab] = useState<NavDestination>("today");
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,14 +40,14 @@ export default function HomePage() {
       window.localStorage.setItem("pharmalead_token", loginRes.access_token);
       window.localStorage.setItem("pharmalead_membership", membershipId);
     }
-    const defaultTab: Record<string, NavTab> = {
-      manager: "overview",
-      operations: "inbox",
-      rep: "deals",
-      leadership: "overview",
-      admin: "overview",
+    const defaultTab: Record<string, NavDestination> = {
+      rep: "today",
+      manager: "today",
+      operations: "leads",
+      leadership: "insights",
+      admin: "today",
     };
-    setActiveTab(defaultTab[loginRes.user.role] || "overview");
+    setActiveTab(defaultTab[loginRes.user.role] || "today");
     return loginRes;
   }, []);
 
@@ -54,7 +59,7 @@ export default function HomePage() {
       setNotifications(res.items);
       setUnreadCount(res.unread_count);
     } catch {
-      // ignore transient poll failures
+      // Ignore transient poll errors
     }
   }, []);
 
@@ -71,20 +76,20 @@ export default function HomePage() {
         const profRes = await apiFetch<{ profiles: DemoProfile[] }>("/v1/auth/demo-profiles");
         setProfiles(profRes.profiles);
         const savedId = typeof window !== "undefined" ? window.localStorage.getItem("pharmalead_membership") : null;
-        const managerProf =
+        const initialProf =
           profRes.profiles.find((p) => p.membership_id === savedId) ||
           profRes.profiles.find((p) => p.role === "manager") ||
           profRes.profiles[0];
 
-        if (managerProf) {
-          const res = await loginAs(managerProf.membership_id);
+        if (initialProf) {
+          const res = await loginAs(initialProf.membership_id);
           await refreshNotifications(res.access_token);
         }
       } catch (err) {
         setError(
           err instanceof ApiClientError
             ? err.message
-            : "Could not reach the PharmaLead backend API. Make sure the Python server is running on port 8000."
+            : "Could not reach the PharmaLead backend API. Make sure the backend server is running."
         );
       } finally {
         setLoading(false);
@@ -99,9 +104,10 @@ export default function HomePage() {
       const res = await loginAs(membershipId);
       setSelectedOppId(null);
       setSelectedLeadId(null);
+      setRefreshTick((t) => t + 1);
       await refreshNotifications(res.access_token);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not switch account.");
+      setError(err instanceof ApiClientError ? err.message : "Could not switch demo profile.");
     }
   };
 
@@ -121,7 +127,10 @@ export default function HomePage() {
     }
     if (notif.opportunity_id) {
       setSelectedOppId(notif.opportunity_id);
-      setActiveTab("deals");
+      setActiveTab("opportunities");
+    } else if (notif.lead_id) {
+      setSelectedLeadId(notif.lead_id);
+      setActiveTab("leads");
     }
   };
 
@@ -130,7 +139,6 @@ export default function HomePage() {
     setDemoBusy(true);
     setError(null);
     try {
-      // Demo Time Simulator uses Demo Admin authorization while keeping current user view active
       let adminToken = token;
       if (user.role !== "admin") {
         const adminProf = profiles.find((p) => p.role === "admin");
@@ -147,10 +155,10 @@ export default function HomePage() {
         token: adminToken,
         body: { advance_hours: hours },
       });
-      await refreshUser(token);
-      await refreshNotifications(token);
+      await Promise.all([refreshUser(token), refreshNotifications(token)]);
+      setRefreshTick((t) => t + 1);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not advance simulated time.");
+      setError(err instanceof ApiClientError ? err.message : "Could not advance simulated date.");
     } finally {
       setDemoBusy(false);
     }
@@ -175,20 +183,27 @@ export default function HomePage() {
       await apiFetch("/v1/demo/reset", { method: "POST", token: mgrToken });
       setSelectedLeadId(null);
       setSelectedOppId(null);
-      await refreshUser(token);
-      await refreshNotifications(token);
+      await Promise.all([refreshUser(token), refreshNotifications(token)]);
+      setRefreshTick((t) => t + 1);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not reset demo.");
+      setError(err instanceof ApiClientError ? err.message : "Could not reset demo data.");
     } finally {
       setDemoBusy(false);
     }
   };
 
+  const bumpRefresh = () => {
+    if (token) {
+      refreshNotifications(token);
+    }
+    setRefreshTick((t) => t + 1);
+  };
+
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F6F8FA] p-6">
-        <div className="rounded-xl border border-[#E2E8F0] bg-white px-6 py-5 text-sm text-[#475569]">
-          Loading PharmaLead workspace...
+      <div className="min-h-screen bg-[#FAF9F6] p-6 sm:p-10">
+        <div className="mx-auto max-w-4xl">
+          <LoadingSkeleton label="Preparing PharmaLead workspace..." />
         </div>
       </div>
     );
@@ -196,23 +211,26 @@ export default function HomePage() {
 
   if (error && !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F6F8FA] p-6">
-        <div className="max-w-md rounded-xl border border-[#FECDD3] bg-white p-6 space-y-3">
-          <h1 className="text-lg font-semibold text-[#9F1239]">Connection needed</h1>
-          <p className="text-sm text-[#334155]">{error}</p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="min-h-[44px] rounded-lg bg-[#0F766E] px-4 text-sm font-medium text-white"
-          >
-            Try Again
-          </button>
+      <div className="min-h-screen bg-[#FAF9F6] p-6 sm:p-10">
+        <div className="mx-auto max-w-xl space-y-4">
+          <ErrorState message={error} onRetry={() => window.location.reload()} />
+          <div className="rounded-xl border border-[#E4E7EC] bg-white p-5 text-sm text-[#475569]">
+            <p className="font-semibold text-[#0E1B2A]">Backend connection check</p>
+            <p className="mt-1">Ensure the Python API service is running, then try again.</p>
+            <div className="mt-3">
+              <Button variant="primary" onClick={() => window.location.reload()}>
+                Retry connection
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
   if (!user || !token) return null;
+
+  const viewKey = `${user.membership_id}-${refreshTick}`;
 
   return (
     <AppShell
@@ -230,66 +248,105 @@ export default function HomePage() {
       demoBusy={demoBusy}
     >
       {error && (
-        <div className="mb-4 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] p-3 text-sm text-[#9F1239]">
-          {error}
+        <div className="mb-4">
+          <ErrorState message={error} onRetry={() => setError(null)} />
         </div>
       )}
 
-      {activeTab === "overview" && (
-        <OverviewView
-          key={`${user.membership_id}-${user.business_time}`}
+      {activeTab === "today" && (
+        <HomeTodayView
+          key={`today-${viewKey}`}
           token={token}
-          role={user.role}
+          user={user}
+          onNavigate={setActiveTab}
           onOpenOpportunity={(oppId) => {
             setSelectedOppId(oppId);
-            setActiveTab("deals");
+            setActiveTab("opportunities");
           }}
-        />
-      )}
-
-      {activeTab === "capture" && (
-        <CaptureView
-          token={token}
-          onLeadCreated={() => refreshNotifications(token)}
           onOpenLead={(leadId) => {
             setSelectedLeadId(leadId);
-            setActiveTab("inbox");
+            setActiveTab("leads");
           }}
+          onDataChanged={bumpRefresh}
         />
       )}
 
-      {activeTab === "inbox" && (
-        <InboxView
+      {activeTab === "leads" && (
+        <LeadsView
+          key={`leads-${viewKey}`}
           token={token}
           role={user.role}
           selectedLeadId={selectedLeadId}
           onSelectLead={setSelectedLeadId}
           onOpenOpportunity={(oppId) => {
             setSelectedOppId(oppId);
-            setActiveTab("deals");
+            setActiveTab("opportunities");
           }}
+          onNavigate={setActiveTab}
+          onDataChanged={bumpRefresh}
         />
       )}
 
-      {activeTab === "routing" && (
-        <RoutingView
-          token={token}
-          role={user.role}
-          onCommitted={() => refreshNotifications(token)}
-        />
-      )}
-
-      {activeTab === "deals" && (
-        <DealsView
-          key={`${user.membership_id}-${user.business_time}`}
+      {activeTab === "opportunities" && (
+        <OpportunitiesView
+          key={`opps-${viewKey}`}
           token={token}
           role={user.role}
           selectedOppId={selectedOppId}
           onSelectOpp={setSelectedOppId}
+          onOpenLead={(leadId) => {
+            setSelectedLeadId(leadId);
+            setActiveTab("leads");
+          }}
+          onNavigate={setActiveTab}
+          onDataChanged={bumpRefresh}
         />
       )}
 
-      {activeTab === "settings" && <SettingsView token={token} role={user.role} />}
+      {activeTab === "assignments" && (
+        <AssignmentsView
+          key={`assign-${viewKey}`}
+          token={token}
+          role={user.role}
+          onCommitted={bumpRefresh}
+          onNavigate={setActiveTab}
+        />
+      )}
+
+      {activeTab === "insights" && (
+        <InsightsView
+          key={`insights-${viewKey}`}
+          token={token}
+          role={user.role}
+          onOpenOpportunity={(oppId) => {
+            setSelectedOppId(oppId);
+            setActiveTab("opportunities");
+          }}
+          onNavigate={setActiveTab}
+        />
+      )}
+
+      {activeTab === "copilot" && (
+        <CopilotView
+          key={`copilot-${viewKey}`}
+          token={token}
+          role={user.role}
+          selectedOppId={selectedOppId}
+          onSelectOpp={setSelectedOppId}
+          onNavigate={setActiveTab}
+          onDataChanged={bumpRefresh}
+        />
+      )}
+
+      {activeTab === "notifications" && (
+        <NotificationsView
+          notifications={notifications}
+          onMarkRead={handleMarkRead}
+          onOpenOpportunity={handleOpenAlert}
+        />
+      )}
+
+      {activeTab === "settings" && <SettingsView key={`settings-${viewKey}`} token={token} role={user.role} />}
     </AppShell>
   );
 }
