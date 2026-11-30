@@ -115,26 +115,28 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       onCommitted();
       if (nextAvailability === "unavailable" && res.requeued_count > 0) {
         const oppsAfter = await apiFetch<{ items: OpportunityItem[] }>("/v1/opportunities?unassigned_only=true", { token });
-        const leaveIds = oppsAfter.items
-          .filter((o) => o.reassignment_reason === "reassigned_on_leave")
-          .map((o) => o.id);
-        const ids = leaveIds.length > 0 ? leaveIds : res.requeued_opportunity_ids;
-        if (ids.length > 0) {
-          const autoPreview = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
-            method: "POST",
-            token,
-            body: {
-              opportunity_ids: ids,
-              mode: "compare",
-              allow_adjacent_territory: allowAdjacentTerritory,
-            },
-          });
-          setPreview(autoPreview);
-          setSelectedMode("optimized");
-          setChanges({});
-          setDecisionReason("");
-          setRejectOpen(false);
+        const openUnassignedIds = new Set(oppsAfter.items.map((o) => o.id));
+        const missingIds = res.requeued_opportunity_ids.filter((id) => !openUnassignedIds.has(id));
+        if (missingIds.length > 0) {
+          setError(
+            `Reconciliation warning: ${missingIds.length} re-queued ${missingIds.length === 1 ? "opportunity is" : "opportunities are"} no longer open or unassigned (${missingIds.join(", ")}). Refresh the queue before previewing.`
+          );
+          return;
         }
+        const autoPreview = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
+          method: "POST",
+          token,
+          body: {
+            opportunity_ids: res.requeued_opportunity_ids,
+            mode: "compare",
+            allow_adjacent_territory: allowAdjacentTerritory,
+          },
+        });
+        setPreview(autoPreview);
+        setSelectedMode("optimized");
+        setChanges({});
+        setDecisionReason("");
+        setRejectOpen(false);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not update representative availability.");

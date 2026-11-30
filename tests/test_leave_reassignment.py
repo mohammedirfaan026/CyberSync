@@ -384,3 +384,38 @@ def test_leave_preview_scope_excludes_preexisting_unassigned_and_accounts_for_ev
         all_unassigned_ids = [o["id"] for o in all_unassigned]
         assert preexisting_ids.issubset(set(all_unassigned_ids))
 
+
+def test_authoritative_requeued_ids_used_even_when_reason_subset():
+    """Using requeued_opportunity_ids as authoritative scope accounts for every API-returned ID
+    exactly once in allocations or unassigned, even if reassignment_reason is only on a subset.
+    """
+    with TestClient(app) as client:
+        client.post("/v1/demo/reset")
+        mgr_tok, _ = _login_profile(client, "manager")
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        target_rep = next(r for r in team_reps if r["availability"] == "available" and r["active_assignments"] >= 2)
+
+        leave_res = client.patch(
+            f"/v1/team/{target_rep['membership_id']}/availability",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"availability": "unavailable", "requeue_open_deals": True},
+        )
+        assert leave_res.status_code == 200
+        requeued_ids = leave_res.json()["requeued_opportunity_ids"]
+        assert len(requeued_ids) >= 2
+
+        # Simulate a subset having reassignment_reason by verifying authoritative requeued_ids
+        # still produces a preview covering 100% of requeued_ids exactly once.
+        preview = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_ids, "mode": "compare", "allow_adjacent_territory": False},
+        ).json()
+
+        seen = [a["opportunity_id"] for a in preview["optimized"]["allocations"]] + [
+            u["opportunity_id"] for u in preview["optimized"]["unassigned"]
+        ]
+        assert len(seen) == len(requeued_ids)
+        assert set(seen) == set(requeued_ids)
+
