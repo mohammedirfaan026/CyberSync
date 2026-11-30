@@ -334,3 +334,53 @@ def test_e2e_two_reps_on_leave_four_opps_with_adjacent_backup_and_exception():
         assert commit_data["status"] == "committed"
         assert len(commit_data["committed_assignments"]) == len(preview["optimized"]["allocations"])
 
+
+def test_leave_preview_scope_excludes_preexisting_unassigned_and_accounts_for_every_opp():
+    """Leave-scoped preview contains only leave-affected IDs, excludes pre-existing unassigned opps,
+    and every affected opportunity appears exactly once in allocations or unassigned.
+    """
+    with TestClient(app) as client:
+        client.post("/v1/demo/reset")
+        mgr_tok, mgr = _login_profile(client, "manager")
+
+        preexisting = client.get(
+            "/v1/opportunities?unassigned_only=true", headers={"Authorization": f"Bearer {mgr_tok}"}
+        ).json()["items"]
+        preexisting_ids = {o["id"] for o in preexisting}
+        assert len(preexisting_ids) >= 1
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        target_rep = next(r for r in team_reps if r["availability"] == "available" and r["active_assignments"] > 0)
+
+        leave_res = client.patch(
+            f"/v1/team/{target_rep['membership_id']}/availability",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"availability": "unavailable", "requeue_open_deals": True},
+        )
+        assert leave_res.status_code == 200
+        requeued_ids = leave_res.json()["requeued_opportunity_ids"]
+        assert len(requeued_ids) >= 1
+        assert set(requeued_ids).isdisjoint(preexisting_ids)
+
+        # Leave-scoped preview uses only leave-affected IDs
+        leave_preview = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_ids, "mode": "compare", "allow_adjacent_territory": False},
+        ).json()
+
+        opt_alloc_ids = [a["opportunity_id"] for a in leave_preview["optimized"]["allocations"]]
+        opt_unassigned_ids = [u["opportunity_id"] for u in leave_preview["optimized"]["unassigned"]]
+        all_seen = opt_alloc_ids + opt_unassigned_ids
+
+        assert len(all_seen) == len(requeued_ids)
+        assert set(all_seen) == set(requeued_ids)
+        assert set(all_seen).isdisjoint(preexisting_ids)
+
+        # General routing still includes pre-existing unassigned opportunities
+        all_unassigned = client.get(
+            "/v1/opportunities?unassigned_only=true", headers={"Authorization": f"Bearer {mgr_tok}"}
+        ).json()["items"]
+        all_unassigned_ids = [o["id"] for o in all_unassigned]
+        assert preexisting_ids.issubset(set(all_unassigned_ids))
+

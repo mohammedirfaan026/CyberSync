@@ -115,7 +115,10 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       onCommitted();
       if (nextAvailability === "unavailable" && res.requeued_count > 0) {
         const oppsAfter = await apiFetch<{ items: OpportunityItem[] }>("/v1/opportunities?unassigned_only=true", { token });
-        const ids = oppsAfter.items.map((o) => o.id);
+        const leaveIds = oppsAfter.items
+          .filter((o) => o.reassignment_reason === "reassigned_on_leave")
+          .map((o) => o.id);
+        const ids = leaveIds.length > 0 ? leaveIds : res.requeued_opportunity_ids;
         if (ids.length > 0) {
           const autoPreview = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
             method: "POST",
