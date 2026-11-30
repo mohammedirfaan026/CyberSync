@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, Sparkles, Users } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api";
 import { formatCurrency, TERRITORY_LABELS } from "@/lib/labels";
@@ -38,7 +38,6 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   const [unassigned, setUnassigned] = useState<OpportunityItem[]>([]);
   const [reps, setReps] = useState<TeamRep[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const previewRef = useRef<HTMLElement | null>(null);
   const [preview, setPreview] = useState<RoutingPreviewResponse | null>(null);
   const [selectedMode, setSelectedMode] = useState<"optimized" | "greedy">("optimized");
   const [showSideBySide, setShowSideBySide] = useState(false);
@@ -86,9 +85,6 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       });
       setPreview(res);
       setSelectedMode("optimized");
-      setTimeout(() => {
-        previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 60);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not build assignment plan.");
     } finally {
@@ -305,28 +301,17 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
 
           {/* Assignment Preview & Comparison */}
           {preview && activePlan && (
-            <section
-              ref={previewRef}
-              className="rounded-xl border border-[#C7D2FE] bg-white p-5 sm:p-6 space-y-5 animate-panel-enter shadow-sm"
-            >
+            <section className="rounded-xl border border-[#BFE3DC] bg-white p-5 sm:p-6 space-y-5 animate-panel-enter">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-[#0E1B2A]">
                     Review assignment recommendation
                   </h2>
                   <p className="mt-1 text-sm text-[#475569]">
-                    {activePlan.allocations.length === 0
-                      ? "No eligible team member is currently available for the selected inquiry. Review the capacity and territory details below."
-                      : buildPlainComparisonReason(preview.optimized, preview.greedy)}
+                    {buildPlainComparisonReason(preview.optimized, preview.greedy)}
                   </p>
                 </div>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  loading={busy}
-                  disabled={activePlan.allocations.length === 0}
-                  onClick={handleCommit}
-                >
+                <Button variant="primary" size="lg" loading={busy} onClick={handleCommit}>
                   Approve & notify team
                 </Button>
               </div>

@@ -27,46 +27,17 @@ class Settings:
     openrouter_model: str
 
 
-def _load_env_file(path: Path) -> None:
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        k, v = k.strip(), v.strip()
-        if k and k not in os.environ and v:
-            os.environ[k] = v
-
-
 def load_settings() -> Settings:
-    if "PYTEST_CURRENT_TEST" not in os.environ:
-        _load_env_file(REPO_ROOT / ".env")
-
     db_url = os.environ.get("DATABASE_URL", "").strip()
     if not db_url:
         db_file = API_DIR / "pharmalead_demo.db"
         db_url = f"sqlite:///{db_file.as_posix()}"
 
     storage_env = os.environ.get("STORAGE_DIR", "").strip()
-    if storage_env:
-        storage_p = Path(storage_env)
-        storage_dir = storage_p if storage_p.is_absolute() else (REPO_ROOT / storage_p)
-    else:
-        storage_dir = API_DIR / "storage"
+    storage_dir = Path(storage_env) if storage_env else (API_DIR / "storage")
 
     model_env = os.environ.get("MODEL_PATH", "").strip()
-    if model_env:
-        model_p = Path(model_env)
-        if model_p.exists():
-            model_path = model_p
-        elif (REPO_ROOT / model_p).exists():
-            model_path = (REPO_ROOT / model_p).resolve()
-        else:
-            model_path = (REPO_ROOT / "ml" / "artifacts" / "conversion_model_v1.joblib")
-    else:
-        model_path = REPO_ROOT / "ml" / "artifacts" / "conversion_model_v1.joblib"
+    model_path = Path(model_env) if model_env else (REPO_ROOT / "ml" / "artifacts" / "conversion_model_v1.joblib")
 
     return Settings(
         database_url=db_url,

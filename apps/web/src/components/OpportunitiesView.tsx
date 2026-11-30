@@ -204,7 +204,7 @@ export function OpportunitiesView({
         method: "POST",
         token,
         body: {
-          target_stage: newStage,
+          stage: newStage,
           expected_version: detail.version,
           close_reason: newStage === "lost" ? "Closed in opportunity workspace" : undefined,
         },

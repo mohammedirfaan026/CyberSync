@@ -7,23 +7,23 @@ export type ChipTone = "teal" | "warn" | "risk" | "ok" | "muted";
 
 const TONE_MAP: Record<ChipTone, { classes: string; Icon: React.ComponentType<{ className?: string }> }> = {
   teal: {
-    classes: "bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]",
+    classes: "bg-[#EAF4F2] text-[#0B5B53] border-[#BFE3DC]",
     Icon: Info,
   },
   warn: {
-    classes: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+    classes: "bg-[#FEF6E7] text-[#92400E] border-[#F5D08A]",
     Icon: Clock,
   },
   risk: {
-    classes: "bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]",
+    classes: "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]",
     Icon: AlertTriangle,
   },
   ok: {
-    classes: "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0]",
+    classes: "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]",
     Icon: CheckCircle2,
   },
   muted: {
-    classes: "bg-[#F1F5F9] text-[#64748B] border-[#E2E8F0]",
+    classes: "bg-[#F2F4F3] text-[#475569] border-[#E4E7EC]",
     Icon: AlertCircle,
   },
 };

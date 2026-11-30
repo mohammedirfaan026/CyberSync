@@ -94,20 +94,18 @@ export function AppShell({
             onTabChange(item.id);
             if (mobile) setMobileMenuOpen(false);
           }}
-          className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3.5 min-h-[44px] text-sm font-medium transition-all ${
+          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 min-h-[42px] text-sm font-medium transition-colors ${
             active
-              ? "bg-[#4F46E5] text-white shadow-[0_2px_8px_rgba(79,70,229,0.25)] font-semibold"
-              : "text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              ? "bg-[#EAF4F2] text-[#0B5B53]"
+              : "text-[#475569] hover:bg-[#F2F4F3] hover:text-[#0E1B2A]"
           }`}
         >
-          <span className="flex items-center gap-3">
-            <Icon className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[#64748B]"}`} aria-hidden="true" />
+          <span className="flex items-center gap-2.5">
+            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{item.label}</span>
           </span>
           {item.id === "notifications" && unreadCount > 0 && (
-            <span className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ${
-              active ? "bg-white text-[#4F46E5]" : "bg-[#EF4444] text-white"
-            }`}>
+            <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#991B1B] px-1.5 text-[11px] font-semibold text-white tabular-nums">
               {unreadCount}
             </span>
           )}
@@ -116,45 +114,39 @@ export function AppShell({
     });
 
   return (
-    <div className="min-h-screen flex bg-[#F6F8FB] text-[#0F172A]">
+    <div className="min-h-screen flex bg-[#FAF9F6] text-[#0E1B2A]">
       {/* Desktop Left Navigation Rail */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-[#E2E8F0] lg:bg-white lg:sticky lg:top-0 lg:h-screen shadow-[1px_0_4px_rgba(0,0,0,0.02)]">
-        <div className="flex items-center gap-3 border-b border-[#E2E8F0] px-5 py-4">
-          <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-[#3730A3] via-[#4F46E5] to-[#7C3AED] text-white shadow-[0_2px_6px_rgba(79,70,229,0.35)]">
-            <BriefcaseMedical className="h-5 w-5" aria-hidden="true" />
-          </div>
+      <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-[#E4E7EC] lg:bg-white lg:sticky lg:top-0 lg:h-screen">
+        <div className="flex items-center gap-2.5 border-b border-[#E4E7EC] px-5 py-4">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0D7A6F] text-white font-display text-sm font-bold">
+            P
+          </span>
           <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-display text-base font-extrabold tracking-tight text-[#0F172A]">PharmaLead</span>
-              <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-bold text-[#4F46E5]">AI</span>
-            </div>
-            <div className="text-[11px] font-medium text-[#64748B]">{user.tenant_name}</div>
+            <div className="font-display text-sm font-bold text-[#0E1B2A]">PharmaLead</div>
+            <div className="text-[11px] text-[#475569]">{user.tenant_name}</div>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1.5 overflow-y-auto p-3.5" aria-label="Main workspace navigation">
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main workspace navigation">
           {renderNavLinks(false)}
         </nav>
 
         {/* Subtle Demo Time Simulator inside bottom of sidebar when demo tenant */}
         {user.is_demo && (
-          <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B]">
-              <span className="flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-[#4F46E5]" aria-hidden="true" />
-                <span>Simulation clock</span>
-              </span>
-              <span className="rounded bg-[#EEF2FF] px-1.5 py-0.2 text-[9px] font-bold text-[#4338CA]">LIVE</span>
+          <div className="border-t border-[#E4E7EC] bg-[#FAF9F6] p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#475569]">
+              <Clock className="h-3.5 w-3.5 text-[#0D7A6F]" aria-hidden="true" />
+              <span>Demo date simulator</span>
             </div>
-            <div className="text-xs font-semibold tabular-nums text-[#0F172A]">
+            <div className="text-xs font-medium tabular-nums text-[#0E1B2A]">
               {formatDateTime(user.business_time)}
             </div>
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 disabled={demoBusy}
                 onClick={() => onAdvanceClock(24)}
-                className="min-h-[30px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] disabled:opacity-50 transition-colors shadow-sm"
+                className="min-h-[32px] rounded-md border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-medium text-[#0E1B2A] hover:bg-[#F2F4F3] disabled:opacity-50"
               >
                 +1 day
               </button>
@@ -162,7 +154,7 @@ export function AppShell({
                 type="button"
                 disabled={demoBusy}
                 onClick={() => onAdvanceClock(72)}
-                className="min-h-[30px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] disabled:opacity-50 transition-colors shadow-sm"
+                className="min-h-[32px] rounded-md border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-medium text-[#0E1B2A] hover:bg-[#F2F4F3] disabled:opacity-50"
               >
                 +3 days
               </button>
@@ -170,7 +162,7 @@ export function AppShell({
                 type="button"
                 disabled={demoBusy}
                 onClick={onResetDemo}
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 text-[11px] font-medium text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-50 transition-colors shadow-sm"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2 text-[11px] font-medium text-[#475569] hover:text-[#0E1B2A] disabled:opacity-50"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Reset
@@ -183,72 +175,56 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8">
-            <div className="flex items-center gap-3 lg:hidden">
+        <header className="sticky top-0 z-30 border-b border-[#E4E7EC] bg-white/95 backdrop-blur-sm">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+            <div className="flex items-center gap-2.5 lg:hidden">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 aria-label="Open navigation menu"
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[#CBD5E1] text-[#0F172A]"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#E4E7EC] text-[#0E1B2A]"
               >
                 {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
               </button>
-              <span className="font-display text-base font-bold text-[#0F172A]">PharmaLead AI</span>
+              <span className="font-display text-base font-bold text-[#0E1B2A]">PharmaLead</span>
             </div>
 
-            <div className="hidden lg:flex items-center gap-3">
-              <div className="flex items-center gap-2 rounded-xl bg-[#F1F5F9] px-3 py-1.5 text-xs text-[#64748B]">
-                <span className="h-2 w-2 rounded-full bg-[#10B981] animate-pulse"></span>
-                <span>Active Workspace:</span>
-                <span className="font-semibold text-[#0F172A]">{user.tenant_name}</span>
-              </div>
+            <div className="hidden lg:flex items-center gap-2 text-xs text-[#475569]">
+              <span className="font-medium text-[#0E1B2A]">{user.full_name}</span>
+              <span>·</span>
+              <StatusChip label={ROLE_LABELS[user.role] || user.role} tone="teal" hideIcon />
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <div className="hidden sm:flex flex-col text-right">
-                  <span className="text-xs font-bold text-[#0F172A] leading-tight">{user.full_name}</span>
-                  <span className="text-[10px] font-medium text-[#64748B]">{ROLE_LABELS[user.role] || user.role}</span>
-                </div>
-                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5] font-bold text-xs border border-[#C7D2FE]">
-                  {user.full_name.charAt(0)}
-                </div>
-              </div>
+            <div className="flex items-center gap-2">
+              <label className="sr-only" htmlFor="role-switcher">
+                Switch team role or account
+              </label>
+              <select
+                id="role-switcher"
+                value={user.membership_id}
+                onChange={(e) => onSwitchProfile(e.target.value)}
+                className="min-h-[40px] max-w-[190px] sm:max-w-[260px] rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0E1B2A]"
+              >
+                {profiles.map((p) => (
+                  <option key={p.membership_id} value={p.membership_id}>
+                    {p.full_name} ({ROLE_LABELS[p.role] || p.role})
+                  </option>
+                ))}
+              </select>
 
-              <div className="h-5 w-px bg-[#E2E8F0] hidden sm:block"></div>
-
-              <div className="flex items-center gap-2">
-                <label className="sr-only" htmlFor="role-switcher">
-                  Switch team role or account
-                </label>
-                <select
-                  id="role-switcher"
-                  value={user.membership_id}
-                  onChange={(e) => onSwitchProfile(e.target.value)}
-                  className="min-h-[38px] max-w-[170px] sm:max-w-[240px] rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs font-medium text-[#0F172A] hover:border-[#94A3B8] transition-colors"
-                >
-                  {profiles.map((p) => (
-                    <option key={p.membership_id} value={p.membership_id}>
-                      {p.full_name} ({ROLE_LABELS[p.role] || p.role})
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => setAlertDrawerOpen(true)}
-                  aria-label={`View notifications (${unreadCount} unread)`}
-                  className="relative inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-white hover:border-[#94A3B8] transition-colors"
-                >
-                  <Bell className="h-4 w-4" aria-hidden="true" />
-                  {unreadCount > 0 && (
-                    <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#EF4444] px-1 text-[11px] font-bold text-white tabular-nums shadow-sm">
-                      {unreadCount}
-                    </span>
-                  )}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setAlertDrawerOpen(true)}
+                aria-label={`View notifications (${unreadCount} unread)`}
+                className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#CBD5E1] bg-white text-[#0E1B2A] hover:bg-[#F2F4F3]"
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#991B1B] px-1 text-[11px] font-bold text-white tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
 
