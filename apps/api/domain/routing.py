@@ -7,8 +7,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from apps.api.domain.audit import get_tenant_now, record_audit
@@ -651,6 +651,35 @@ def create_routing_preview(
     return run
 
 
+def _acquire_commit_locks(db: Session, *, tenant_id: str, run_id: str, opp_ids: list[str]) -> None:
+    """Acquire deterministic row/transaction locks before verifying snapshot & capacity."""
+    bind = db.get_bind()
+    dialect = bind.dialect.name if bind is not None else ""
+    if dialect == "postgresql":
+        # Lock run, reps, and opportunities in stable ID order to serialize concurrent approvals
+        db.execute(
+            select(RoutingRun.id).where(RoutingRun.tenant_id == tenant_id, RoutingRun.id == run_id).with_for_update()
+        ).all()
+        db.execute(
+            select(Membership.id)
+            .where(Membership.tenant_id == tenant_id, Membership.role == "rep")
+            .order_by(Membership.id.asc())
+            .with_for_update()
+        ).all()
+        if opp_ids:
+            db.execute(
+                select(Opportunity.id)
+                .where(Opportunity.tenant_id == tenant_id, Opportunity.id.in_(sorted(opp_ids)))
+                .order_by(Opportunity.id.asc())
+                .with_for_update()
+            ).all()
+    elif dialect == "sqlite":
+        # Upgrade transaction cleanly to write lock; if a read snapshot already began, restart as IMMEDIATE
+        if db.in_transaction():
+            db.rollback()
+        db.execute(text("BEGIN IMMEDIATE"))
+
+
 def commit_routing_run(
     db: Session,
     *,
@@ -665,6 +694,19 @@ def commit_routing_run(
     correlation_id: str,
 ) -> dict[str, Any]:
     """Atomically verify snapshot freshness, recheck capacity & eligibility, and commit single owners."""
+    run_id = run.id
+    tenant_id = tenant.id
+    opp_ids = list(run.opportunity_ids_json or [])
+
+    try:
+        _acquire_commit_locks(db, tenant_id=tenant_id, run_id=run_id, opp_ids=opp_ids)
+    except OperationalError as exc:
+        raise ValueError("CONFLICT: Another manager is committing assignments right now. Please refresh and retry.") from exc
+
+    db.expire_all()
+    run = db.execute(select(RoutingRun).where(RoutingRun.id == run_id, RoutingRun.tenant_id == tenant_id)).scalar_one()
+    tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id)).scalar_one()
+
     if run.status == "committed":
         # Safe idempotent return if already committed
         existing = (
@@ -695,7 +737,6 @@ def commit_routing_run(
         run.status = "expired"
         raise ValueError("CONFLICT: This routing preview expired. Run a fresh preview before approving.")
 
-    opp_ids = list(run.opportunity_ids_json or [])
     opps, reps, active_counts, _ = _load_routing_snapshot(db, tenant.id, opp_ids)
     current_hash = _compute_snapshot_hash(opps, reps, active_counts)
     if current_hash != run.snapshot_hash:

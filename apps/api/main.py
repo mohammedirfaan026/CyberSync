@@ -1011,17 +1011,20 @@ def get_opportunity_detail(
     )
     other_org_opps = []
     if opp.organization_id:
-        peers = (
-            db.execute(
-                select(Opportunity).where(
-                    Opportunity.tenant_id == actor.tenant_id,
-                    Opportunity.organization_id == opp.organization_id,
-                    Opportunity.id != opp.id,
-                )
-            )
-            .scalars()
-            .all()
+        peer_stmt = select(Opportunity).where(
+            Opportunity.tenant_id == actor.tenant_id,
+            Opportunity.organization_id == opp.organization_id,
+            Opportunity.id != opp.id,
+            Opportunity.stage.notin_(["won", "lost"]),
         )
+        if actor.role == "rep":
+            peer_stmt = peer_stmt.join(
+                Assignment,
+                (Assignment.opportunity_id == Opportunity.id)
+                & (Assignment.tenant_id == actor.tenant_id)
+                & (Assignment.ended_at.is_(None)),
+            ).where(Assignment.rep_membership_id == actor.membership_id)
+        peers = db.execute(peer_stmt).scalars().all()
         other_org_opps = [
             {"id": p.id, "department": p.department, "product": p.product, "stage": p.stage}
             for p in peers

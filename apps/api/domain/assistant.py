@@ -112,21 +112,29 @@ def get_opportunity_timeline(db: Session, actor: ActorContext, opportunity_id: s
 
 
 def get_organization_360(db: Session, actor: ActorContext, organization_id: str) -> dict[str, Any]:
+    if actor.role == "leadership":
+        raise PermissionError("Leadership accounts have aggregate analytics access only.")
+
     org = db.execute(
         select(Organization).where(Organization.tenant_id == actor.tenant_id, Organization.id == organization_id)
     ).scalar_one_or_none()
     if org is None:
         return {"organization": None, "other_open_opportunities": []}
-    opps = (
-        db.execute(
-            select(Opportunity).where(
-                Opportunity.tenant_id == actor.tenant_id,
-                Opportunity.organization_id == org.id,
-            )
-        )
-        .scalars()
-        .all()
+
+    stmt = select(Opportunity).where(
+        Opportunity.tenant_id == actor.tenant_id,
+        Opportunity.organization_id == org.id,
+        Opportunity.stage.notin_(["won", "lost"]),
     )
+    if actor.role == "rep":
+        stmt = stmt.join(
+            Assignment,
+            (Assignment.opportunity_id == Opportunity.id)
+            & (Assignment.tenant_id == actor.tenant_id)
+            & (Assignment.ended_at.is_(None)),
+        ).where(Assignment.rep_membership_id == actor.membership_id)
+
+    opps = db.execute(stmt.order_by(Opportunity.opened_at.asc())).scalars().all()
     return {
         "organization": {"id": org.id, "name": org.canonical_name, "city": org.city, "type": org.org_type},
         "other_open_opportunities": [
@@ -137,11 +145,20 @@ def get_organization_360(db: Session, actor: ActorContext, organization_id: str)
 
 
 def get_stalled_opportunities(db: Session, actor: ActorContext) -> list[dict[str, Any]]:
+    if actor.role == "leadership":
+        raise PermissionError("Leadership accounts have aggregate analytics access only.")
     stmt = select(Opportunity).where(
         Opportunity.tenant_id == actor.tenant_id,
         Opportunity.sla_status.in_(["overdue", "escalated"]),
         Opportunity.stage.notin_(["won", "lost"]),
     )
+    if actor.role == "rep":
+        stmt = stmt.join(
+            Assignment,
+            (Assignment.opportunity_id == Opportunity.id)
+            & (Assignment.tenant_id == actor.tenant_id)
+            & (Assignment.ended_at.is_(None)),
+        ).where(Assignment.rep_membership_id == actor.membership_id)
     opps = db.execute(stmt).scalars().all()
     return [
         {"opportunity_id": o.id, "product": o.product, "sla_status": o.sla_status, "stage": o.stage}
@@ -229,11 +246,11 @@ def generate_grounded_recommendation(
     other_depts = [
         o for o in org_360.get("other_open_opportunities", []) if o["opportunity_id"] != opp["id"]
     ]
-    other_dept_note = (
-        f" Note: {org['name']} also has an active {other_depts[0]['department']} deal ({other_depts[0]['product']})."
-        if other_depts and org
-        else ""
-    )
+    if other_depts and org:
+        deals_desc = "; ".join(f"{o['department'] or 'Other unit'} ({o['product']})" for o in other_depts)
+        other_dept_note = f" Note: {org['name']} also has active deal(s): {deals_desc}."
+    else:
+        other_dept_note = ""
 
     suggested_due = (now + timedelta(hours=24)).isoformat()
     org_label = org["name"] if org else "this prospect"
