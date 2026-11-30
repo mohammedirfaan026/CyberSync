@@ -6,6 +6,8 @@ import { hostedIdentity, hostedIdentityEnabled } from "@/lib/identity";
 import { DemoProfile, NotificationItem, UserSession } from "@/lib/types";
 import { AppShell, NavDestination } from "@/components/AppShell";
 import { HomeTodayView } from "@/components/HomeTodayView";
+import { ManagerDashboard } from "@/components/ManagerDashboard";
+import { ApprovalCentre, CompanyDirectory, FollowupsView, RepresentativesView } from "@/components/WorkspaceDirectories";
 import { LeadsView } from "@/components/LeadsView";
 import { OpportunitiesView } from "@/components/OpportunitiesView";
 import { AssignmentsView } from "@/components/AssignmentsView";
@@ -22,6 +24,7 @@ export default function HomePage() {
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<NavDestination>("today");
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [leadPreset, setLeadPreset] = useState({ status: "all", query: "", intake: false, csv: false, revision: 0 });
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -45,8 +48,8 @@ export default function HomePage() {
     const defaultTab: Record<string, NavDestination> = {
       rep: "today",
       manager: "today",
-      operations: "leads",
-      leadership: "insights",
+      operations: "today",
+      leadership: "today",
       admin: "today",
     };
     setActiveTab(defaultTab[loginRes.user.role] || "today");
@@ -136,7 +139,7 @@ export default function HomePage() {
       const profile = await apiFetch<UserSession>("/v1/auth/me", { token: accessToken });
       setUser(profile);
       setToken(accessToken);
-      setActiveTab(profile.role === "leadership" ? "insights" : "today");
+      setActiveTab("today");
       await refreshNotifications(accessToken);
     } catch (err) {
       await hostedIdentity.auth.signOut({ scope: "local" });
@@ -252,6 +255,23 @@ export default function HomePage() {
     setRefreshTick((t) => t + 1);
   };
 
+  const openLeads = (status = "all", intake = false, query = "", csv = false, leadId: string | null = null) => {
+    setLeadPreset((previous) => ({ status, intake, query, csv, revision: previous.revision + 1 }));
+    setSelectedLeadId(leadId);
+    setActiveTab("leads");
+  };
+  const navigate = (tab: NavDestination) => {
+    if (tab === "leads") openLeads();
+    else {
+      if (tab === "opportunities") setSelectedOppId(null);
+      setActiveTab(tab);
+    }
+  };
+  const openOpportunity = (id: string) => {
+    setSelectedOppId(id);
+    setActiveTab("opportunities");
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] p-6 sm:p-10">
@@ -306,7 +326,8 @@ export default function HomePage() {
       user={user}
       profiles={profiles}
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={navigate}
+      onSearchLeads={(query) => openLeads("all", false, query)}
       onSwitchProfile={handleSwitchProfile}
       onSignOut={hostedIdentityEnabled ? handleSignOut : undefined}
       notifications={notifications}
@@ -323,27 +344,24 @@ export default function HomePage() {
         </div>
       )}
 
-      {activeTab === "today" && (
+      {activeTab === "today" && (user.role === "rep" ? (
         <HomeTodayView
           key={`today-${viewKey}`}
           token={token}
           user={user}
-          onNavigate={setActiveTab}
+          onNavigate={navigate}
           onOpenOpportunity={(oppId) => {
             setSelectedOppId(oppId);
             setActiveTab("opportunities");
           }}
-          onOpenLead={(leadId) => {
-            setSelectedLeadId(leadId);
-            setActiveTab("leads");
-          }}
+          onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)}
           onDataChanged={bumpRefresh}
         />
-      )}
+      ) : <ManagerDashboard key={`manager-${viewKey}`} token={token} user={user} onNavigate={navigate} onLeads={openLeads} onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)} onOpenOpportunity={openOpportunity} />)}
 
       {activeTab === "leads" && (
         <LeadsView
-          key={`leads-${viewKey}`}
+          key={`leads-${user.membership_id}-${leadPreset.revision}`}
           token={token}
           role={user.role}
           selectedLeadId={selectedLeadId}
@@ -354,6 +372,10 @@ export default function HomePage() {
           }}
           onNavigate={setActiveTab}
           onDataChanged={bumpRefresh}
+          initialStatus={leadPreset.status}
+          initialSearch={leadPreset.query}
+          openIntake={leadPreset.intake}
+          initialIntakeTab={leadPreset.csv ? "csv" : "quick"}
         />
       )}
 
@@ -364,10 +386,7 @@ export default function HomePage() {
           role={user.role}
           selectedOppId={selectedOppId}
           onSelectOpp={setSelectedOppId}
-          onOpenLead={(leadId) => {
-            setSelectedLeadId(leadId);
-            setActiveTab("leads");
-          }}
+          onOpenLead={(leadId) => openLeads("all", false, "", false, leadId)}
           onNavigate={setActiveTab}
           onDataChanged={bumpRefresh}
         />
@@ -375,13 +394,18 @@ export default function HomePage() {
 
       {activeTab === "assignments" && (
         <AssignmentsView
-          key={`assign-${viewKey}`}
+          key={`assign-${user.membership_id}`}
           token={token}
           role={user.role}
           onCommitted={bumpRefresh}
           onNavigate={setActiveTab}
         />
       )}
+
+      {activeTab === "followups" && <FollowupsView key={`followups-${viewKey}`} token={token} user={user} onOpen={openOpportunity} />}
+      {activeTab === "approvals" && <ApprovalCentre key={`approvals-${viewKey}`} token={token} onNavigate={navigate} onLead={(id) => openLeads("all", false, "", false, id)} onQueue={() => openLeads("pending")} />}
+      {activeTab === "representatives" && <RepresentativesView key={`representatives-${viewKey}`} token={token} role={user.role} />}
+      {activeTab === "company" && <CompanyDirectory key={`company-${viewKey}`} token={token} user={user} onNavigate={navigate} onImport={() => openLeads("all", true, "", true)} />}
 
       {activeTab === "insights" && (
         <InsightsView

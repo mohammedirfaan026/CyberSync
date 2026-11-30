@@ -92,9 +92,13 @@ export function formatCurrency(amount: number | null | undefined, currency = "IN
   return `${currency} ${Math.round(amount).toLocaleString("en-US")}`;
 }
 
+export function recordTimestamp(iso: string): number {
+  return Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(iso) ? iso : `${iso}Z`);
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "Not scheduled";
-  const d = new Date(iso);
+  const d = new Date(recordTimestamp(iso));
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString("en-IN", {
     day: "2-digit",
@@ -107,7 +111,7 @@ export function formatDateTime(iso: string | null | undefined): string {
 
 export function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return "No due date";
-  const d = new Date(iso);
+  const d = new Date(recordTimestamp(iso));
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("en-IN", {
     day: "2-digit",

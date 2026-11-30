@@ -199,6 +199,20 @@ class Lead(Base):
     )
 
 
+class PublicInquiryReceipt(Base):
+    __tablename__ = "public_inquiry_receipts"
+
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    lead_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "lead_id"], ["leads.tenant_id", "leads.id"], ondelete="CASCADE"),
+        Index("idx_public_inquiry_receipt_lead", "tenant_id", "lead_id"),
+    )
+
+
 class LeadEvidence(Base):
     __tablename__ = "lead_evidence"
 

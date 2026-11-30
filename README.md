@@ -78,6 +78,8 @@ npm run build
 
 ## Environment Variables
 
+See the [workspace redesign guide](docs/ui-workspaces.md) for the manager and company views, customer inquiry tracking, and portal configuration.
+
 Export backend settings to the process environment using `.env.example` as a reference. Next.js reads `apps/web/.env.local`. The isolated SQLite demo works with the defaults. Run the worker alongside the API for asynchronous extraction and scheduled SLA checks.
 
 For PostgreSQL, apply the versioned migrations with `python -m scripts.migrate` using a separate migration account. Configure the API with a restricted Postgres role and a managed identity provider before starting it. The [production setup](docs/architecture.md#postgresql-and-managed-sign-in) lists settings and verification steps. The [V2 audit](docs/v2-audit.md) tracks implemented fixes and the remaining release work.

@@ -251,3 +251,60 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
     assert ids["lab_opp_id"] in other_ids
     assert ids["closed_opp_id"] not in other_ids
     assert "Cardiac Cath Lab" not in json.dumps(mgr_context)
+
+
+def test_assistant_uses_configured_openrouter_chat_model(api_client, monkeypatch):
+    ids = _seed_hospital_three_deals()
+    headers = _auth_header(api_client, REP_ANANYA_ID)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "stub-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", "example/chat-model")
+    captured: dict[str, object] = {}
+    loads_json = json.loads
+
+    class _FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            evidence_id = captured["facts"]["evidence"][0]["evidence_id"]
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "summary_text": "Stubbed OpenRouter summary.",
+                                    "action_type": "review_brief_and_prepare",
+                                    "channel": "phone",
+                                    "rationale": "Prepare the authorized product discussion.",
+                                    "cited_evidence_ids": [evidence_id],
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url, *, json: dict, timeout: float, headers: dict):
+        assert url == "https://openrouter.ai/api/v1/chat/completions"
+        assert headers["Authorization"] == "Bearer stub-openrouter-key"
+        captured["request"] = json
+        captured["facts"] = loads_json(json["messages"][1]["content"].split("FACTS:\n", 1)[1])
+        return _FakeResp()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    response = api_client.post(
+        "/v1/assistant/recommendations",
+        json={"opportunity_id": ids["oncology_opp_id"], "intent": "summary"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["generation_status"] == "live_llm_suggestion"
+    assert result["model_version"] == "example/chat-model"
+    assert result["summary_text"] == "Stubbed OpenRouter summary."
+    assert captured["request"]["model"] == "example/chat-model"
+    assert captured["facts"]["opportunity"]["id"] == ids["oncology_opp_id"]
+    assert captured["facts"]["other_department_deals"] == []

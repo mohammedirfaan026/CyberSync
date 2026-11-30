@@ -39,7 +39,7 @@ def postgres_runtime(monkeypatch, tmp_path):
         owner.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(password)))
         owner.execute(sql.SQL("SET search_path TO {}").format(schema))
         try:
-            assert migrate(owner) == ["001_schema.sql", "002_runtime_alignment.sql"]
+            assert migrate(owner) == ["001_schema.sql", "002_runtime_alignment.sql", "003_public_inquiry_receipts.sql"]
             assert migrate(owner) == []
             owner.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, role))
             owner.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}").format(schema, role))
@@ -83,7 +83,7 @@ def postgres_runtime(monkeypatch, tmp_path):
 
 
 def test_postgresql_migrations_identity_rls_and_concurrent_jobs(postgres_runtime):
-    from apps.api.models import Job, Membership
+    from apps.api.models import Job, Membership, PublicFormKey
     from apps.api.worker import run_worker_tick
 
     client, db_module, tenant, other_tenant, membership, token = postgres_runtime
@@ -101,6 +101,18 @@ def test_postgresql_migrations_identity_rls_and_concurrent_jobs(postgres_runtime
         assert db.scalars(select(Membership.id)).all() == [membership]
     with db_module.session_scope() as db:
         assert db.scalars(select(Membership.id)).all() == []
+
+    with db_module.session_scope() as db:
+        db.add(PublicFormKey(form_key="pg-tenant-form", tenant_id=tenant, active=True, channel_label="website"))
+    public = "/v1/public/forms/pg-tenant-form"
+    inquiry = client.post(public + "/inquiries", json={
+        "organization_name": "PostgreSQL Fixture", "contact_name": "Fixture Contact",
+        "product": "OncoTrace Diagnostic Suite",
+    })
+    assert inquiry.status_code == 202, inquiry.text
+    tracking = client.post(public + "/track", json={"tracking_code": inquiry.json()["tracking_code"]})
+    assert tracking.status_code == 200
+    assert set(tracking.json()) == {"receipt_id", "submitted_at", "status"}
 
     submitted = client.post(
         "/v1/evidence/uploads", files={"file": ("intake.txt", b"Organization: Fixture hospital\n", "text/plain")},

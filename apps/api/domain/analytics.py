@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +14,8 @@ from sqlalchemy.orm import Session
 from ml.predictor import load_metrics_report
 from apps.api.domain.audit import get_tenant_now
 from apps.api.models import Activity, Assignment, Lead, Membership, Opportunity, Organization, Tenant
+
+WORKSPACE_TIME_ZONE = ZoneInfo("Asia/Kolkata")
 
 
 def _ensure_utc(dt: datetime | None) -> datetime | None:
@@ -68,6 +72,9 @@ def compute_analytics_overview(
     status_counts: dict[str, int] = {}
     for ld in canonical_leads:
         status_counts[ld.status] = status_counts.get(ld.status, 0) + 1
+    by_day = Counter(_ensure_utc(ld.created_at).astimezone(WORKSPACE_TIME_ZONE).date() for ld in canonical_leads)
+    local_today = now.astimezone(WORKSPACE_TIME_ZONE).date()
+    trend_days = [local_today - timedelta(days=days) for days in range(13, -1, -1)]
 
     # Filter opportunities matching territory/source/date cohort
     def opp_matches(op: Opportunity) -> bool:
@@ -296,6 +303,13 @@ def compute_analytics_overview(
             "median_assignment_hours": round(median(assign_durations_hrs), 2) if assign_durations_hrs else None,
             "assigned_cases_sample": len(assign_durations_hrs),
             "mean_lead_to_opp_hours": mean_lead_to_opp_hours,
+        },
+        "dashboard": {
+            "acquisition": [{"date": day.isoformat(), "count": by_day[day]} for day in trend_days],
+            "status_counts": status_counts,
+            "opportunities_from_leads": len(cohort_opportunities),
+            "won_from_leads": cohort_wins,
+            "new_leads": sum(_ensure_utc(ld.created_at) >= now - timedelta(days=7) for ld in canonical_leads),
         },
         "estimated_pipeline_by_currency": list(pipeline_by_currency.values()),
         "source_breakdown": sorted(source_stats.values(), key=lambda x: x["canonical_leads"], reverse=True),

@@ -45,6 +45,11 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [commitSuccess, setCommitSuccess] = useState<string | null>(null);
+  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [decisionReason, setDecisionReason] = useState("");
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const canDecide = role === "manager" || role === "admin";
+  const hasChanges = Object.keys(changes).length > 0;
 
   const loadData = useCallback(async () => {
     if (role === "leadership" || role === "rep") {
@@ -85,6 +90,9 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       });
       setPreview(res);
       setSelectedMode("optimized");
+      setChanges({});
+      setDecisionReason("");
+      setRejectOpen(false);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not build assignment plan.");
     } finally {
@@ -93,7 +101,7 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   };
 
   const handleCommit = async () => {
-    if (!preview) return;
+    if (!preview || (hasChanges && decisionReason.trim().length < 3)) return;
     setBusy(true);
     setError(null);
     try {
@@ -106,6 +114,11 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
         body: {
           expected_version: preview.version,
           selected_mode: selectedMode,
+          selected_proposals: hasChanges ? preview[selectedMode].allocations.map((item) => ({
+            opportunity_id: item.opportunity_id,
+            rep_membership_id: changes[item.opportunity_id] || item.rep_membership_id,
+          })) : undefined,
+          override_reason: hasChanges ? decisionReason.trim() : undefined,
         },
       });
       setCommitSuccess(
@@ -128,6 +141,28 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleReject = async () => {
+    if (!preview || decisionReason.trim().length < 3) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/v1/routing/runs/${preview.run_id}/reject`, {
+        method: "POST", token, body: { expected_version: preview.version, reason: decisionReason.trim() },
+      });
+      setPreview(null);
+      setRejectOpen(false);
+      setCommitSuccess("Assignment plan rejected. The leads are still in the assignment queue.");
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const changeMode = (mode: "optimized" | "greedy") => {
+    setSelectedMode(mode);
+    setChanges({});
+    setDecisionReason("");
+    setRejectOpen(false);
   };
 
   if (role === "leadership") {
@@ -164,7 +199,7 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Team assignments"
+        title="AI lead assignment"
         subtitle="Match uncovered hospital inquiries to the right specialists without overloading anyone on your team."
         actions={
           <Button variant="secondary" size="sm" onClick={loadData}>
@@ -311,16 +346,23 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                     {buildPlainComparisonReason(preview.optimized, preview.greedy)}
                   </p>
                 </div>
-                <Button variant="primary" size="lg" loading={busy} onClick={handleCommit}>
-                  Approve & notify team
-                </Button>
+                {canDecide && <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" type="button" onClick={() => { setRejectOpen(!rejectOpen); setDecisionReason(""); }}>{rejectOpen ? "Cancel rejection" : "Reject plan"}</Button>
+                  <Button variant="primary" type="button" loading={busy} disabled={rejectOpen || !activePlan.allocations.length || (hasChanges && decisionReason.trim().length < 3)} onClick={handleCommit}>Approve & notify team</Button>
+                </div>}
               </div>
+              {canDecide && (rejectOpen || hasChanges) && <div className="crm-edit-form">
+                <label>{rejectOpen ? "Reason for rejecting the plan" : "Reason for changing the recommendation"}
+                  <input className="crm-select" maxLength={300} value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} />
+                </label>
+                {rejectOpen && <Button variant="danger" type="button" loading={busy} disabled={decisionReason.trim().length < 3} onClick={handleReject}>Confirm rejection</Button>}
+              </div>}
 
               {/* Plain-language Plan Picker */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedMode("optimized")}
+                  onClick={() => changeMode("optimized")}
                   className={`rounded-xl border p-4 text-left transition-colors ${
                     selectedMode === "optimized"
                       ? "border-[#0D7A6F] bg-[#EAF4F2]/50"
@@ -342,7 +384,7 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
 
                 <button
                   type="button"
-                  onClick={() => setSelectedMode("greedy")}
+                  onClick={() => changeMode("greedy")}
                   className={`rounded-xl border p-4 text-left transition-colors ${
                     selectedMode === "greedy"
                       ? "border-[#0D7A6F] bg-[#EAF4F2]/50"
@@ -368,6 +410,9 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                 </h3>
                 {activePlan.allocations.map((alloc) => {
                   const opp = oppMap.get(alloc.opportunity_id);
+                  const candidates = (preview.candidates[alloc.opportunity_id] ?? []).filter((candidate) => candidate.eligible);
+                  const selected = candidates.find((candidate) => candidate.rep_membership_id === (changes[alloc.opportunity_id] || alloc.rep_membership_id));
+                  const rep = reps.find((member) => member.membership_id === (selected?.rep_membership_id || alloc.rep_membership_id));
                   return (
                     <div
                       key={alloc.opportunity_id}
@@ -378,12 +423,18 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                           {opp ? `${opp.organization_name} (${opp.department || opp.product})` : alloc.opportunity_id}
                         </div>
                         <div className="mt-0.5 text-xs text-[#475569]">
-                          {alloc.breakdown.map((b) => `${b.factor}: +${b.points}`).join(" · ")}
+                          {(selected?.breakdown || alloc.breakdown).map((b) => `${b.factor}: +${b.points}`).join(" · ")}
                         </div>
+                        {rep && <p className="mt-1 text-xs text-[#475569]">{rep.territory_set.join(", ")} · {rep.skills.join(", ")} · {rep.active_assignments}/{rep.capacity} active · {rep.availability}</p>}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                        <span className="text-sm font-semibold text-[#0B5B53]">{alloc.rep_name}</span>
-                        <StatusChip label={`${alloc.match_score}/100 match`} tone="ok" hideIcon />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canDecide && candidates.length > 1 ? <select className="crm-select" aria-label={`Reassign ${opp?.organization_name || "opportunity"}`} value={selected?.rep_membership_id || alloc.rep_membership_id} onChange={(event) => {
+                          const next = { ...changes };
+                          if (event.target.value === alloc.rep_membership_id) delete next[alloc.opportunity_id];
+                          else next[alloc.opportunity_id] = event.target.value;
+                          setChanges(next);
+                        }} disabled={rejectOpen || busy}>{candidates.map((entry) => <option key={entry.rep_membership_id} value={entry.rep_membership_id}>{entry.rep_name}</option>)}</select> : <span className="text-sm font-semibold text-[#0B5B53]">{selected?.rep_name || alloc.rep_name}</span>}
+                        <StatusChip label={`${selected?.match_score ?? alloc.match_score}/100 match`} tone="ok" hideIcon />
                       </div>
                     </div>
                   );

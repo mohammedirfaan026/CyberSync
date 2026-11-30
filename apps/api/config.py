@@ -26,6 +26,8 @@ class Settings:
     gemini_api_key: str
     openai_api_key: str
     llm_model: str
+    openrouter_api_key: str
+    openrouter_model: str
 
 
 def load_settings() -> Settings:
@@ -67,4 +69,8 @@ def load_settings() -> Settings:
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
         llm_model=os.environ.get("LLM_MODEL", "gemini-2.5-flash").strip(),
+        openrouter_api_key=os.environ.get("OPENROUTER_API_KEY", "").strip(),
+        openrouter_model=os.environ.get(
+            "OPENROUTER_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free"
+        ).strip(),
     )

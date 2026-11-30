@@ -728,6 +728,8 @@ def commit_routing_run(
 
     if run.version != expected_version:
         raise ValueError("CONFLICT: This routing preview has changed. Refresh to get the latest team availability.")
+    if run.status != "preview":
+        raise ValueError("CONFLICT: This routing preview is no longer available for approval.")
 
     now = get_tenant_now(tenant)
     expires_at = run.expires_at if run.expires_at.tzinfo else run.expires_at.replace(tzinfo=timezone.utc)
@@ -760,8 +762,8 @@ def commit_routing_run(
     running_active = dict(active_counts)
 
     for item in proposals:
-        opp_id = item["opportunity_id"]
-        rep_id = item["rep_membership_id"]
+        opp_id = item.get("opportunity_id")
+        rep_id = item.get("rep_membership_id")
         opp = opp_map.get(opp_id)
         rep = rep_map.get(rep_id)
         if not opp or not rep:

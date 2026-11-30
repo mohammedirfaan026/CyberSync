@@ -56,7 +56,8 @@ def verify_production_database() -> None:
         ready = connection.scalar(text(
             "SELECT row_security_active('memberships'::regclass) "
             "AND row_security_active('jobs'::regclass) "
-            "AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '002_runtime_alignment.sql')"
+            "AND row_security_active('public_inquiry_receipts'::regclass) "
+            "AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '003_public_inquiry_receipts.sql')"
         ))
         if not ready:
             raise RuntimeError("Apply PostgreSQL migrations and use a non-owner runtime role subject to RLS.")

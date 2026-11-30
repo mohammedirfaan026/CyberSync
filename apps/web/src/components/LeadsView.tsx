@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
@@ -27,7 +27,7 @@ import {
   TERRITORY_LABELS,
   URGENCY_LABELS,
 } from "@/lib/labels";
-import { LeadItem } from "@/lib/types";
+import { LeadItem, OpportunityItem } from "@/lib/types";
 import { NavDestination } from "./AppShell";
 import { Button } from "./ui/Button";
 import { Drawer } from "./ui/Drawer";
@@ -43,7 +43,13 @@ interface Props {
   onOpenOpportunity: (oppId: string) => void;
   onNavigate: (tab: NavDestination) => void;
   onDataChanged: () => void;
+  initialStatus?: string;
+  initialSearch?: string;
+  openIntake?: boolean;
+  initialIntakeTab?: "quick" | "file" | "csv";
 }
+
+const pageSize = 10;
 
 const SAMPLE_CSV = `source,external_id,organization_name,contact_name,email,phone,city,territory,segment,department,product,therapy_area,intent,urgency,estimated_value,currency,consent_email,consent_phone,notes
 conference,CONF-BLR-ONCO-001,Apex Oncology & Multispecialty Hospital,Dr. Nandini Deshpande,n.deshpande@apexhospital.in,+91-9845100401,Bengaluru,BLR-CENTRAL,hospital,Medical Oncology,OncoTrace Diagnostic Suite,Oncology,quotation_request,immediate,2850000,INR,true,true,Conference booth inquiry from Medical Oncology wing
@@ -92,11 +98,22 @@ export function LeadsView({
   onOpenOpportunity,
   onNavigate,
   onDataChanged,
+  initialStatus = "all",
+  initialSearch = "",
+  openIntake = false,
+  initialIntakeTab = "quick",
 }: Props) {
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [detail, setDetail] = useState<LeadItem | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [query, setQuery] = useState("");
+  const [related, setRelated] = useState<OpportunityItem | null>(null);
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [query, setQuery] = useState(initialSearch);
+  const [source, setSource] = useState("");
+  const [sort, setSort] = useState(initialStatus === "new" ? "newest" : "priority");
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const listRequest = useRef(0);
+  const detailRef = useRef<HTMLDivElement>(null);
   const [recordTab, setRecordTab] = useState<"overview" | "review">("overview");
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -117,8 +134,8 @@ export function LeadsView({
   });
 
   // Intake drawer state
-  const [intakeOpen, setIntakeOpen] = useState(false);
-  const [intakeTab, setIntakeTab] = useState<"quick" | "file" | "csv">("quick");
+  const [intakeOpen, setIntakeOpen] = useState(openIntake);
+  const [intakeTab, setIntakeTab] = useState<"quick" | "file" | "csv">(initialIntakeTab);
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeSuccess, setIntakeSuccess] = useState<string | null>(null);
@@ -153,18 +170,22 @@ export function LeadsView({
     }
     setLoadingList(true);
     setError(null);
+    const request = ++listRequest.current;
     try {
-      const res = await apiFetch<{ items: LeadItem[] }>("/v1/leads", { token });
+      const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset), sort });
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (source) params.set("source", source);
+      if (query.trim()) params.set("q", query.trim());
+      const res = await apiFetch<{ items: LeadItem[]; total: number }>(`/v1/leads?${params}`, { token });
+      if (request !== listRequest.current) return;
       setLeads(res.items);
-      if (res.items.length > 0 && (!selectedLeadId || !res.items.some((l) => l.id === selectedLeadId))) {
-        onSelectLead(res.items[0].id);
-      }
+      setTotal(res.total);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Could not load inquiries.");
+      if (request === listRequest.current) setError(err instanceof ApiClientError ? err.message : "Could not load inquiries.");
     } finally {
-      setLoadingList(false);
+      if (request === listRequest.current) setLoadingList(false);
     }
-  }, [token, role, selectedLeadId, onSelectLead]);
+  }, [token, role, offset, query, sort, source, statusFilter]);
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -192,28 +213,28 @@ export function LeadsView({
   );
 
   useEffect(() => {
-    loadList();
+    const timer = setTimeout(() => { void loadList(); }, 180);
+    return () => { clearTimeout(timer); listRequest.current++; };
   }, [loadList]);
 
   useEffect(() => {
     if (selectedLeadId && role !== "leadership") {
       loadDetail(selectedLeadId);
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "start" }));
     } else {
       setDetail(null);
     }
   }, [selectedLeadId, role, loadDetail]);
 
-  const filteredLeads = useMemo(() => {
-    return leads.filter((l) => {
-      if (statusFilter !== "all" && l.status !== statusFilter) return false;
-      if (query.trim()) {
-        const q = query.toLowerCase();
-        const hay = `${l.organization_name || ""} ${l.raw_organization_name || ""} ${l.department || ""} ${l.product || ""} ${l.contact_name || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [leads, statusFilter, query]);
+  const relatedId = detail?.id === selectedLeadId ? detail.opportunity_id : null;
+  useEffect(() => {
+    let current = true;
+    setRelated(null);
+    if (relatedId) apiFetch<OpportunityItem>(`/v1/opportunities/${relatedId}`, { token }).then((opportunity) => {
+      if (current) setRelated(opportunity);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [token, relatedId]);
 
   const handleResolve = async (action: string, extra?: Record<string, unknown>) => {
     if (!detail) return;
@@ -225,9 +246,9 @@ export function LeadsView({
         method: "POST",
         token,
         body: {
-          action,
           expected_version: detail.version,
           reason: "Updated from PharmaLead review workspace",
+          duplicate_action: action === "link_duplicate" ? "link_duplicate" : action === "mark_nurture" ? "defer" : undefined,
           ...extra,
         },
       });
@@ -247,15 +268,17 @@ export function LeadsView({
     setNotice(null);
     setError(null);
     try {
-      const res = await apiFetch<{ opportunity: { id: string } }>(`/v1/leads/${detail.id}/qualify`, {
+      const res = await apiFetch<{ opportunity_id: string | null; explanation: string }>(`/v1/leads/${detail.id}/qualify`, {
         method: "POST",
         token,
         body: { expected_version: detail.version },
       });
-      setNotice("Approved for sales. Opening the opportunity workspace now.");
+      setNotice(res.opportunity_id ? "Approved for sales." : res.explanation);
       await loadList();
-      onDataChanged();
-      onOpenOpportunity(res.opportunity.id);
+      if (res.opportunity_id) {
+        onDataChanged();
+        onOpenOpportunity(res.opportunity_id);
+      } else await loadDetail(detail.id);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not approve this inquiry for sales.");
     } finally {
@@ -285,6 +308,7 @@ export function LeadsView({
           : "New inquiry saved and scored."
       );
       await loadList();
+      setIntakeOpen(false);
       onSelectLead(res.lead_id);
       onDataChanged();
     } catch (err) {
@@ -304,7 +328,7 @@ export function LeadsView({
       const fd = new FormData();
       fd.append("file", f);
       fd.append("source", uploadSource);
-      const res = await apiFetch<{ lead: LeadItem }>("/v1/evidence/uploads", {
+      const res = await apiFetch<{ lead_id: string }>("/v1/evidence/uploads", {
         method: "POST",
         token,
         body: fd,
@@ -312,7 +336,8 @@ export function LeadsView({
       });
       setIntakeSuccess(`Read details from "${f.name}" and added inquiry.`);
       await loadList();
-      onSelectLead(res.lead.id);
+      setIntakeOpen(false);
+      onSelectLead(res.lead_id);
       onDataChanged();
     } catch (err) {
       setIntakeError(err instanceof ApiClientError ? err.message : "Could not process attachment.");
@@ -375,7 +400,7 @@ export function LeadsView({
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Leads"
+        title="Lead management"
         subtitle="Verify new healthcare inquiries, catch duplicate requests safely, and approve ready deals for sales."
         actions={
           <>
@@ -416,7 +441,7 @@ export function LeadsView({
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setOffset(0); }}
             placeholder="Search hospital, department, contact, or product..."
             className="min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-[#FAF9F6] pr-3 pl-9 text-sm text-[#0E1B2A] placeholder:text-[#64748B]"
           />
@@ -424,15 +449,16 @@ export function LeadsView({
         <div className="flex flex-wrap gap-1.5">
           {[
             { id: "all", label: "All" },
-            { id: "review", label: "Needs review" },
-            { id: "ready", label: "Ready for sales" },
+            { id: "canonical", label: "Unique" },
+            { id: "new", label: "New" },
+            { id: "pending", label: "Needs review" },
             { id: "qualified", label: "Approved" },
-            { id: "nurture", label: "Follow up later" },
+            { id: "converted", label: "Converted" },
           ].map((f) => (
             <button
               key={f.id}
               type="button"
-              onClick={() => setStatusFilter(f.id)}
+              onClick={() => { setStatusFilter(f.id); setOffset(0); }}
               className={`min-h-[36px] rounded-lg border px-3 text-xs font-medium transition-colors ${
                 statusFilter === f.id
                   ? "border-[#0D7A6F] bg-[#EAF4F2] text-[#0B5B53]"
@@ -445,9 +471,19 @@ export function LeadsView({
         </div>
       </div>
 
+      <div className="crm-table-controls">
+        <select className="crm-select" aria-label="Lead source" value={source} onChange={(event) => { setSource(event.target.value); setOffset(0); }}>
+          <option value="">All sources</option>
+          {Object.entries(SOURCE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select className="crm-select" aria-label="Sort leads" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
+          <option value="priority">Highest priority</option><option value="confidence">Highest confidence</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+        </select>
+      </div>
+
       {loadingList ? (
         <LoadingSkeleton label="Loading inquiries..." />
-      ) : filteredLeads.length === 0 ? (
+      ) : leads.length === 0 ? (
         <EmptyState
           title="No inquiries match this view"
           description="Try clearing your search filter or add a new hospital or laboratory inquiry."
@@ -455,379 +491,371 @@ export function LeadsView({
           onAction={() => setIntakeOpen(true)}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Lead List */}
-          <div className="space-y-2.5 lg:col-span-5">
-            {filteredLeads.map((item) => {
-              const active = detail?.id === item.id;
-              const prio = priorityTone(item.priority_band);
-              const statusMeta = LEAD_STATUS_LABELS[item.status] || { label: formatKey(item.status), tone: "muted" as ChipTone };
+        <div className="crm-panel crm-panel--table">
+          <div className="crm-table-scroll"><table className="crm-table crm-table--wide">
+            <thead><tr><th>Lead ID</th><th>Organization & contact</th><th>Product / therapy</th><th>Source</th><th>Priority</th><th>Confidence</th><th>Status</th><th>Representative</th><th>Created</th><th>Action</th></tr></thead>
+            <tbody>{leads.map((item) => {
+              const statusMeta = LEAD_STATUS_LABELS[item.status];
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectLead(item.id)}
-                  className={`w-full rounded-xl border p-4 text-left transition-colors ${
-                    active
-                      ? "border-[#0D7A6F] bg-[#EAF4F2]/40 shadow-[0_1px_2px_rgba(13,122,111,0.08)]"
-                      : "border-[#E4E7EC] bg-white hover:border-[#CBD5E1]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-display text-sm font-semibold text-[#0E1B2A]">
-                        {item.organization_name || item.raw_organization_name || "Unlisted organization"}
-                      </div>
-                      <div className="mt-0.5 text-xs text-[#475569]">
-                        {item.department || "Department needed"} · {item.product || "Product needed"}
-                      </div>
-                    </div>
-                    <StatusChip label={statusMeta.label} tone={statusMeta.tone} />
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569]">
-                    <StatusChip label={prio.label} tone={prio.tone} hideIcon />
-                    <span>
-                      {SOURCE_LABELS[item.source] || formatKey(item.source)} · {formatShortDate(item.origin_time)}
-                    </span>
-                  </div>
-                </button>
+                <tr key={item.id} data-selected={selectedLeadId === item.id}>
+                  <td>{item.external_id || item.id.slice(0, 8).toUpperCase()}</td>
+                  <td><strong>{item.organization_name || item.raw_organization_name || "Organization pending"}</strong><small>{item.contact_name || "Contact pending"}</small></td>
+                  <td>{item.product || item.therapy_area || "Pending"}</td><td>{SOURCE_LABELS[item.source] || formatKey(item.source)}</td>
+                  <td>{item.priority_score ?? "?"}</td><td>{item.confidence_score ?? "?"}</td><td><StatusChip label={statusMeta?.label || formatKey(item.status)} tone={statusMeta?.tone || "muted"} /></td>
+                  <td>{item.assigned_representative || "Unassigned"}</td><td>{formatShortDate(item.created_at)}</td>
+                  <td><button className="crm-record-link" type="button" onClick={() => { onSelectLead(item.id); requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "start" })); }}>Open</button></td>
+                </tr>
               );
-            })}
-          </div>
-
-          {/* Lead Record Workspace */}
-          <div className="lg:col-span-7">
-            {loadingDetail || !detail ? (
-              <LoadingSkeleton label="Loading inquiry details..." />
-            ) : (
-              <div className="space-y-4 rounded-xl border border-[#E4E7EC] bg-white p-5 sm:p-6">
-                {/* Clean Record Header */}
-                <div className="flex flex-col gap-4 border-b border-[#F2F4F3] pb-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusChip
-                        label={(LEAD_STATUS_LABELS[detail.status] || { label: formatKey(detail.status) }).label}
-                        tone={(LEAD_STATUS_LABELS[detail.status] || { tone: leadTone(detail.status) }).tone}
-                      />
-                      <StatusChip
-                        label={priorityTone(detail.priority_band).label}
-                        tone={priorityTone(detail.priority_band).tone}
-                      />
-                    </div>
-                    <h2 className="mt-2 font-display text-xl font-semibold text-[#0E1B2A]">
-                      {detail.organization_name || detail.raw_organization_name || "Unnamed organization"}
-                    </h2>
-                    <p className="mt-1 text-sm text-[#475569]">
-                      {detail.department || "Department not confirmed"} · {detail.city || detail.territory || "Region needed"}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {detail.opportunity_id ? (
-                      <Button variant="primary" onClick={() => onOpenOpportunity(detail.opportunity_id!)}>
-                        Open opportunity
-                      </Button>
-                    ) : isManagerOrOps && detail.status !== "merged_duplicate" ? (
-                      <Button variant="primary" loading={busy} onClick={handleApproveForSales}>
-                        Approve for sales
-                      </Button>
-                    ) : null}
-                    <Button variant="secondary" onClick={() => setEvidenceOpen(true)}>
-                      <FileText className="h-4 w-4" aria-hidden="true" />
-                      Evidence ({detail.evidence?.length ?? 0})
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Duplicate & Hospital Department Separation Alerts */}
-                {detail.identity_check && detail.identity_check.duplicate_lead_candidates.length > 0 && (
-                  <div className="rounded-xl border border-[#F5D08A] bg-[#FEF6E7] p-4">
-                    <div className="flex items-start gap-2.5">
-                      <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-[#92400E]" aria-hidden="true" />
-                      <div className="flex-1 text-xs text-[#92400E]">
-                        <div className="font-semibold">Possible duplicate inquiry detected</div>
-                        <p className="mt-1">
-                          Another open inquiry matches this department and contact ({detail.identity_check.duplicate_lead_candidates[0].reason}).
-                        </p>
-                        {isManagerOrOps && detail.status !== "merged_duplicate" && (
-                          <div className="mt-2.5">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              loading={busy}
-                              onClick={() =>
-                                handleResolve("link_duplicate", {
-                                  target_lead_id: detail.identity_check!.duplicate_lead_candidates[0].lead_id,
-                                })
-                              }
-                            >
-                              Merge as repeat inquiry
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {detail.identity_check &&
-                  detail.identity_check.existing_open_opportunities.some((o) => !o.same_department) && (
-                    <div className="rounded-xl border border-[#BFE3DC] bg-[#EAF4F2]/60 p-3.5 text-xs text-[#0B5B53]">
-                      <div className="font-semibold">Separate department inquiry</div>
-                      <p className="mt-0.5">
-                        This hospital already has an open deal in{" "}
-                        {detail.identity_check.existing_open_opportunities
-                          .filter((o) => !o.same_department)
-                          .map((o) => o.department || o.product)
-                          .join(", ")}
-                        . Keeping this department separate protects distinct buying teams.
-                      </p>
-                    </div>
-                  )}
-
-                {/* Record Tabs */}
-                <div className="flex gap-2 border-b border-[#E4E7EC]">
-                  {(
-                    [
-                      { id: "overview", label: "Overview" },
-                      { id: "review", label: "Verify & complete details" },
-                    ] as const
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setRecordTab(t.id)}
-                      className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-                        recordTab === t.id
-                          ? "border-[#0D7A6F] text-[#0B5B53]"
-                          : "border-transparent text-[#475569] hover:text-[#0E1B2A]"
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                {recordTab === "overview" ? (
-                  <div className="space-y-5">
-                    {/* Key Facts Grid */}
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Primary contact</div>
-                        <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
-                          {detail.contact_name || "Missing contact"}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Estimated potential</div>
-                        <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
-                          {detail.estimated_value ? formatCurrency(detail.estimated_value, detail.currency) : "Not yet priced"}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Information completeness</div>
-                        <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
-                          {detail.confidence_score ?? 0}%
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Requested timeline</div>
-                        <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
-                          {detail.urgency ? URGENCY_LABELS[detail.urgency] || formatKey(detail.urgency) : "Unknown"}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Buyer request</div>
-                        <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
-                          {detail.intent ? INTENT_LABELS[detail.intent] || formatKey(detail.intent) : "General"}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
-                        <div className="text-xs text-[#475569]">Customer segment</div>
-                        <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
-                          {detail.segment ? SEGMENT_LABELS[detail.segment] || formatKey(detail.segment) : "Unset"}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Why this matters */}
-                    <section className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-sm font-semibold text-[#0E1B2A]">
-                          Why this inquiry is {detail.priority_band || "Normal"} priority
-                        </h3>
-                        <span className="text-xs font-semibold text-[#0B5B53]">Score {detail.priority_score ?? 0} / 100</span>
-                      </div>
-                      <p className="mt-2 text-sm text-[#475569]">{whySummary}</p>
-                      {whyPoints.length > 0 && (
-                        <ul className="mt-2.5 space-y-1.5 text-sm text-[#475569]">
-                          {whyPoints.map((pt, i) => (
-                            <li key={i} className="flex items-start gap-2">
-                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0D7A6F]" />
-                              <span>{pt}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {counterfactual && (
-                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#BFE3DC] bg-white p-3 text-xs text-[#0B5B53]">
-                          <Lightbulb className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{counterfactual}</span>
-                        </div>
-                      )}
-                    </section>
-
-                    {detail.notes && (
-                      <section className="rounded-lg border border-[#E4E7EC] p-4">
-                        <div className="text-xs font-semibold text-[#475569]">Submitted notes</div>
-                        <p className="mt-1 text-sm text-[#0E1B2A]">{detail.notes}</p>
-                      </section>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {/* Suggested Organization Match */}
-                    {detail.candidate_matches && detail.candidate_matches.length > 0 && !detail.organization_id && (
-                      <div className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4">
-                        <div className="text-xs font-semibold text-[#0E1B2A]">Suggested hospital or clinic match</div>
-                        <div className="mt-2 space-y-2">
-                          {detail.candidate_matches.slice(0, 2).map((cand) => (
-                            <div
-                              key={cand.organization_id}
-                              className="flex flex-col gap-2 rounded-lg border border-[#E4E7EC] bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
-                            >
-                              <div>
-                                <div className="text-sm font-semibold text-[#0E1B2A]">{cand.canonical_name}</div>
-                                <div className="text-xs text-[#475569]">
-                                  {cand.city} · {cand.reason}
-                                </div>
-                              </div>
-                              {isManagerOrOps && (
-                                <Button
-                                  variant="subtle"
-                                  size="sm"
-                                  loading={busy}
-                                  onClick={() => handleResolve("link_org", { organization_id: cand.organization_id })}
-                                >
-                                  Link record
-                                </Button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Missing / Editable Details Form */}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        handleResolve("update_fields", {
-                          fields: {
-                            raw_organization_name: editForm.organization_name,
-                            contact_name: editForm.contact_name,
-                            department: editForm.department,
-                            product: editForm.product,
-                            intent: editForm.intent,
-                            urgency: editForm.urgency,
-                            estimated_value: editForm.estimated_value ? Number(editForm.estimated_value) : undefined,
-                          },
-                        });
-                      }}
-                      className="space-y-3"
-                    >
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Organization</label>
-                          <input
-                            type="text"
-                            value={editForm.organization_name}
-                            onChange={(e) => setEditForm({ ...editForm, organization_name: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Department</label>
-                          <input
-                            type="text"
-                            value={editForm.department}
-                            onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Contact name</label>
-                          <input
-                            type="text"
-                            value={editForm.contact_name}
-                            onChange={(e) => setEditForm({ ...editForm, contact_name: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Product</label>
-                          <input
-                            type="text"
-                            value={editForm.product}
-                            onChange={(e) => setEditForm({ ...editForm, product: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Buyer request</label>
-                          <select
-                            value={editForm.intent}
-                            onChange={(e) => setEditForm({ ...editForm, intent: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
-                          >
-                            {Object.entries(INTENT_LABELS).map(([k, v]) => (
-                              <option key={k} value={k}>
-                                {v}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#475569]">Timeline</label>
-                          <select
-                            value={editForm.urgency}
-                            onChange={(e) => setEditForm({ ...editForm, urgency: e.target.value })}
-                            className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
-                          >
-                            {Object.entries(URGENCY_LABELS).map(([k, v]) => (
-                              <option key={k} value={k}>
-                                {v}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      {isManagerOrOps && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            loading={busy}
-                            onClick={() => handleResolve("mark_nurture")}
-                          >
-                            Park for later follow-up
-                          </Button>
-                          <Button type="submit" variant="primary" size="sm" loading={busy}>
-                            Save & refresh score
-                          </Button>
-                        </div>
-                      )}
-                    </form>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+            })}</tbody>
+          </table></div>
         </div>
       )}
+
+      {total > 0 && <div className="crm-pagination"><span>{Math.min(offset + 1, total)}?{Math.min(offset + pageSize, total)} of {total} inquiries</span><div>
+        <Button variant="secondary" size="sm" disabled={offset === 0 || loadingList} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</Button>
+        <Button variant="secondary" size="sm" disabled={offset + pageSize >= total || loadingList} onClick={() => setOffset(offset + pageSize)}>Next</Button>
+      </div></div>}
+
+      {selectedLeadId && (
+        <div ref={detailRef} className="scroll-mt-24">
+      {loadingDetail || !detail ? (
+        <LoadingSkeleton label="Loading inquiry details..." />
+      ) : (
+        <div className="space-y-4 rounded-xl border border-[#E4E7EC] bg-white p-5 sm:p-6">
+          {/* Clean Record Header */}
+          <div className="flex flex-col gap-4 border-b border-[#F2F4F3] pb-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusChip
+                  label={(LEAD_STATUS_LABELS[detail.status] || { label: formatKey(detail.status) }).label}
+                  tone={(LEAD_STATUS_LABELS[detail.status] || { tone: leadTone(detail.status) }).tone}
+                />
+                <StatusChip
+                  label={priorityTone(detail.priority_band).label}
+                  tone={priorityTone(detail.priority_band).tone}
+                />
+              </div>
+              <h2 className="mt-2 font-display text-xl font-semibold text-[#0E1B2A]">
+                {detail.organization_name || detail.raw_organization_name || "Unnamed organization"}
+              </h2>
+              <p className="mt-1 text-sm text-[#475569]">
+                {detail.department || "Department not confirmed"} · {detail.city || detail.territory || "Region needed"}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {detail.opportunity_id ? (
+                <Button variant="primary" onClick={() => onOpenOpportunity(detail.opportunity_id!)}>
+                  Open opportunity
+                </Button>
+              ) : isManagerOrOps && detail.status !== "duplicate" ? (
+                <Button variant="primary" loading={busy} onClick={handleApproveForSales}>
+                  Approve for sales
+                </Button>
+              ) : null}
+              <Button variant="secondary" onClick={() => setEvidenceOpen(true)}>
+                <FileText className="h-4 w-4" aria-hidden="true" />
+                Evidence ({detail.evidence?.length ?? 0})
+              </Button>
+            </div>
+          </div>
+
+          {/* Duplicate & Hospital Department Separation Alerts */}
+          {detail.identity_check && detail.identity_check.duplicate_lead_candidates.length > 0 && (
+            <div className="rounded-xl border border-[#F5D08A] bg-[#FEF6E7] p-4">
+              <div className="flex items-start gap-2.5">
+                <GitMerge className="mt-0.5 h-4 w-4 shrink-0 text-[#92400E]" aria-hidden="true" />
+                <div className="flex-1 text-xs text-[#92400E]">
+                  <div className="font-semibold">Possible duplicate inquiry detected</div>
+                  <p className="mt-1">
+                    Another open inquiry matches this department and contact ({detail.identity_check.duplicate_lead_candidates[0].reason}).
+                  </p>
+                  {isManagerOrOps && detail.status !== "duplicate" && (
+                    <div className="mt-2.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={busy}
+                        onClick={() =>
+                          handleResolve("link_duplicate", {
+                            canonical_lead_id: detail.identity_check!.duplicate_lead_candidates[0].lead_id,
+                          })
+                        }
+                      >
+                        Merge as repeat inquiry
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {detail.identity_check &&
+            detail.identity_check.existing_open_opportunities.some((o) => !o.same_department) && (
+              <div className="rounded-xl border border-[#BFE3DC] bg-[#EAF4F2]/60 p-3.5 text-xs text-[#0B5B53]">
+                <div className="font-semibold">Separate department inquiry</div>
+                <p className="mt-0.5">
+                  This hospital already has an open deal in{" "}
+                  {detail.identity_check.existing_open_opportunities
+                    .filter((o) => !o.same_department)
+                    .map((o) => o.department || o.product)
+                    .join(", ")}
+                  . Keeping this department separate protects distinct buying teams.
+                </p>
+              </div>
+            )}
+
+          {/* Record Tabs */}
+          <div className="flex gap-2 border-b border-[#E4E7EC]">
+            {(
+              [
+                { id: "overview", label: "Overview" },
+                { id: "review", label: "Verify & complete details" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setRecordTab(t.id)}
+                className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                  recordTab === t.id
+                    ? "border-[#0D7A6F] text-[#0B5B53]"
+                    : "border-transparent text-[#475569] hover:text-[#0E1B2A]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {recordTab === "overview" ? (
+            <div className="space-y-5">
+              {/* Key Facts Grid */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Primary contact</div>
+                  <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
+                    {detail.contact_name || "Missing contact"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Estimated potential</div>
+                  <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
+                    {detail.estimated_value ? formatCurrency(detail.estimated_value, detail.currency) : "Not yet priced"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Information completeness</div>
+                  <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
+                    {detail.confidence_score ?? 0}%
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Requested timeline</div>
+                  <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
+                    {detail.urgency ? URGENCY_LABELS[detail.urgency] || formatKey(detail.urgency) : "Unknown"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Buyer request</div>
+                  <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
+                    {detail.intent ? INTENT_LABELS[detail.intent] || formatKey(detail.intent) : "General"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3">
+                  <div className="text-xs text-[#475569]">Customer segment</div>
+                  <div className="mt-1 text-sm font-medium text-[#0E1B2A]">
+                    {detail.segment ? SEGMENT_LABELS[detail.segment] || formatKey(detail.segment) : "Unset"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Why this matters */}
+              <section className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold text-[#0E1B2A]">
+                    Why this inquiry is {detail.priority_band || "Normal"} priority
+                  </h3>
+                  <span className="text-xs font-semibold text-[#0B5B53]">Score {detail.priority_score ?? 0} / 100</span>
+                </div>
+                <p className="mt-2 text-sm text-[#475569]">{whySummary}</p>
+                {whyPoints.length > 0 && (
+                  <ul className="mt-2.5 space-y-1.5 text-sm text-[#475569]">
+                    {whyPoints.map((pt, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0D7A6F]" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {counterfactual && (
+                  <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#BFE3DC] bg-white p-3 text-xs text-[#0B5B53]">
+                    <Lightbulb className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{counterfactual}</span>
+                  </div>
+                )}
+              </section>
+
+              {detail.notes && (
+                <section className="rounded-lg border border-[#E4E7EC] p-4">
+                  <div className="text-xs font-semibold text-[#475569]">Submitted notes</div>
+                  <p className="mt-1 text-sm text-[#0E1B2A]">{detail.notes}</p>
+                </section>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Suggested Organization Match */}
+              {detail.candidate_matches && detail.candidate_matches.length > 0 && !detail.organization_id && (
+                <div className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4">
+                  <div className="text-xs font-semibold text-[#0E1B2A]">Suggested hospital or clinic match</div>
+                  <div className="mt-2 space-y-2">
+                    {detail.candidate_matches.slice(0, 2).map((cand) => (
+                      <div
+                        key={cand.organization_id}
+                        className="flex flex-col gap-2 rounded-lg border border-[#E4E7EC] bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold text-[#0E1B2A]">{cand.canonical_name}</div>
+                          <div className="text-xs text-[#475569]">
+                            {cand.city} · {cand.reason}
+                          </div>
+                        </div>
+                        {isManagerOrOps && (
+                          <Button
+                            variant="subtle"
+                            size="sm"
+                            loading={busy}
+                            onClick={() => handleResolve("link_org", { organization_id: cand.organization_id })}
+                          >
+                            Link record
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Missing / Editable Details Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleResolve("update_fields", {
+                    field_corrections: {
+                      raw_organization_name: editForm.organization_name,
+                      raw_contact_name: editForm.contact_name,
+                      department: editForm.department,
+                      product: editForm.product,
+                      intent: editForm.intent,
+                      urgency: editForm.urgency,
+                      estimated_value: editForm.estimated_value ? Number(editForm.estimated_value) : undefined,
+                    },
+                  });
+                }}
+                className="space-y-3"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Organization</label>
+                    <input
+                      type="text"
+                      value={editForm.organization_name}
+                      onChange={(e) => setEditForm({ ...editForm, organization_name: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Department</label>
+                    <input
+                      type="text"
+                      value={editForm.department}
+                      onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Contact name</label>
+                    <input
+                      type="text"
+                      value={editForm.contact_name}
+                      onChange={(e) => setEditForm({ ...editForm, contact_name: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Product</label>
+                    <input
+                      type="text"
+                      value={editForm.product}
+                      onChange={(e) => setEditForm({ ...editForm, product: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Buyer request</label>
+                    <select
+                      value={editForm.intent}
+                      onChange={(e) => setEditForm({ ...editForm, intent: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
+                    >
+                      {Object.entries(INTENT_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#475569]">Timeline</label>
+                    <select
+                      value={editForm.urgency}
+                      onChange={(e) => setEditForm({ ...editForm, urgency: e.target.value })}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"
+                    >
+                      {Object.entries(URGENCY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {isManagerOrOps && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      loading={busy}
+                      onClick={() => handleResolve("mark_nurture")}
+                    >
+                      Return to review
+                    </Button>
+                    <Button type="submit" variant="primary" size="sm" loading={busy}>
+                      Save & refresh score
+                    </Button>
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+        </div>
+      )}
+
+      {related && related.id === relatedId && <section className="crm-panel">
+        <div className="crm-panel-title"><div><h2>Related opportunity</h2><p>{formatKey(related.stage)} · {related.owner?.rep_name || "No active owner"}</p></div><button className="crm-text-button" type="button" onClick={() => onOpenOpportunity(related.id)}>Open opportunity</button></div>
+        <ul className="crm-detail-list">
+          {related.followup_due_at && <li className="py-2 text-sm"><strong>Next follow-up</strong><small>{formatShortDate(related.followup_due_at)}</small></li>}
+          {related.timeline?.slice(0, 5).map((event) => <li className="py-2 text-sm" key={event.id}><strong>{formatKey(event.kind)}</strong><small>{event.note} · {formatShortDate(event.occurred_at)}</small></li>)}
+        </ul>
+      </section>}
 
       {/* Expandable Evidence Drawer */}
       <Drawer

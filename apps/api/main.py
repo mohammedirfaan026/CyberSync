@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -10,7 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, File, Form, Header, Query, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
-from sqlalchemy import func, select, text
+from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -22,6 +24,7 @@ from apps.api.auth import (
     require_roles,
 )
 from apps.api.config import load_settings
+from apps.api.company import published_products, router as company_router
 from apps.api.db import begin_sqlite_write, get_db, init_db, session_scope, set_tenant_rls_context, verify_production_database
 from apps.api.domain.analytics import compute_analytics_overview
 from apps.api.domain.assistant import generate_grounded_recommendation
@@ -35,6 +38,7 @@ from apps.api.domain.intake import (
     resolve_lead_command,
 )
 from apps.api.domain.routing import commit_routing_run, create_routing_preview
+from apps.api.domain.scoring import KNOWN_PRODUCTS
 from apps.api.domain.sla import run_sla_sweep
 from apps.api.models import (
     Activity,
@@ -49,6 +53,7 @@ from apps.api.models import (
     Opportunity,
     Organization,
     PublicFormKey,
+    PublicInquiryReceipt,
     Recommendation,
     RoutingRun,
     Tenant,
@@ -75,6 +80,7 @@ app = FastAPI(
     description="Commercial lead capture, qualification, constrained assignment, SLA alerts, and grounded sales assistant.",
     lifespan=lifespan,
 )
+app.include_router(company_router)
 
 settings = load_settings()
 app.add_middleware(
@@ -101,6 +107,7 @@ class PublicInquiryRequest(BaseModel):
     email: str | None = None
     phone: str | None = None
     city: str | None = None
+    state: str | None = Field(default=None, max_length=80)
     department: str | None = None
     product: str | None = None
     segment: str | None = None
@@ -110,6 +117,10 @@ class PublicInquiryRequest(BaseModel):
     notes: str | None = None
     consent_email: bool = False
     consent_phone: bool = False
+
+
+class PublicTrackingRequest(BaseModel):
+    tracking_code: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class LeadCreateRequest(BaseModel):
@@ -167,6 +178,11 @@ class RoutingCommitRequest(BaseModel):
     selected_mode: str = "optimized"  # optimized | greedy | manual
     selected_proposals: list[dict[str, str]] | None = None
     override_reason: str | None = None
+
+
+class RejectRoutingPlanRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
 
 
 class ActivityCreateRequest(BaseModel):
@@ -429,8 +445,7 @@ def get_me(actor: ActorContext = Depends(get_current_actor)):
 # Public Intake & Lead Capture / Import / Upload
 # ---------------------------------------------------------------------------
 
-@app.post("/v1/public/forms/{form_key}/inquiries", status_code=status.HTTP_202_ACCEPTED)
-def submit_public_form(form_key: str, req: PublicInquiryRequest, db: Session = Depends(get_db)):
+def _public_form(db: Session, form_key: str) -> PublicFormKey:
     key_row = db.execute(
         select(PublicFormKey).where(PublicFormKey.form_key == form_key, PublicFormKey.active.is_(True))
     ).scalar_one_or_none()
@@ -439,22 +454,93 @@ def submit_public_form(form_key: str, req: PublicInquiryRequest, db: Session = D
         raise api_error(status.HTTP_404_NOT_FOUND, "form_not_found", "This inquiry form link is not active.")
 
     set_tenant_rls_context(db, key_row.tenant_id)
+    return key_row
+
+
+@app.get("/v1/public/forms/{form_key}/catalog")
+def public_catalog(form_key: str, db: Session = Depends(get_db)):
+    form = _public_form(db, form_key)
+    tenant = db.get(Tenant, form.tenant_id)
+    return {
+        "company_name": tenant.name,
+        "products": [{"name": name, "therapy": KNOWN_PRODUCTS[name]} for name in sorted(published_products(tenant))],
+    }
+
+
+@app.post("/v1/public/forms/{form_key}/inquiries", status_code=status.HTTP_202_ACCEPTED)
+def submit_public_form(form_key: str, req: PublicInquiryRequest, response: Response, db: Session = Depends(get_db)):
+    key_row = _public_form(db, form_key)
     tenant = db.execute(select(Tenant).where(Tenant.id == key_row.tenant_id)).scalar_one()
+    if "published_products" in (tenant.policy_json or {}) and req.product and req.product not in published_products(tenant):
+        raise api_error(422, "product_unavailable", "This product is no longer listed for public inquiries.")
     corr_id = str(uuid.uuid4())
+    payload = req.model_dump(exclude={"state"})
+    if req.state:
+        payload["notes"] = f"{req.notes or ''}\nState: {req.state.strip()}".strip()
     lead, _outcome = create_lead_with_evidence(
         db,
         tenant=tenant,
-        payload=req.model_dump(),
+        payload=payload,
         source=key_row.channel_label or "website",
         actor_membership_id=None,
         actor_name="Public Web Form",
         correlation_id=corr_id,
         extraction_method="public_form",
     )
+    tracking_code = secrets.token_urlsafe(32)
+    db.add(PublicInquiryReceipt(
+        token_digest=hashlib.sha256(tracking_code.encode()).hexdigest(),
+        tenant_id=tenant.id,
+        lead_id=lead.id,
+        submitted_at=get_tenant_now(tenant),
+    ))
     db.commit()
+    response.headers["Cache-Control"] = "no-store"
     return {
         "receipt_id": f"RCP-{lead.id[:8].upper()}",
+        "tracking_code": tracking_code,
         "message": "Thank you. Your inquiry has been received by our medical commercial team.",
+    }
+
+
+@app.post("/v1/public/forms/{form_key}/track")
+def track_public_inquiry(form_key: str, req: PublicTrackingRequest, response: Response, db: Session = Depends(get_db)):
+    form = _public_form(db, form_key)
+    pair = db.execute(
+        select(PublicInquiryReceipt, Lead)
+        .join(Lead, (Lead.id == PublicInquiryReceipt.lead_id) & (Lead.tenant_id == PublicInquiryReceipt.tenant_id))
+        .where(
+            PublicInquiryReceipt.tenant_id == form.tenant_id,
+            PublicInquiryReceipt.token_digest == hashlib.sha256(req.tracking_code.encode()).hexdigest(),
+        )
+    ).one_or_none()
+    if pair is None:
+        raise api_error(404, "inquiry_not_found", "No inquiry matches that tracking code.")
+    receipt, lead = pair
+    opportunity = db.scalar(select(Opportunity).where(
+        Opportunity.tenant_id == form.tenant_id, Opportunity.originating_lead_id == lead.id,
+    ))
+    public_status = "submitted"
+    if lead.status in {"review", "ready", "nurture"}:
+        public_status = "under_review"
+    elif lead.status in {"duplicate", "disqualified"}:
+        public_status = "closed"
+    if opportunity is not None:
+        owner = db.scalar(select(Assignment.id).where(
+            Assignment.tenant_id == form.tenant_id, Assignment.opportunity_id == opportunity.id, Assignment.ended_at.is_(None),
+        ))
+        public_status = "qualified"
+        if owner:
+            public_status = "representative_assigned"
+        if opportunity.stage in {"contacted", "evaluation", "proposal", "negotiation"} or opportunity.last_engaged_at:
+            public_status = "followup_in_progress"
+        if opportunity.stage in {"won", "lost"}:
+            public_status = "closed"
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "receipt_id": f"RCP-{lead.id[:8].upper()}",
+        "status": public_status,
+        "submitted_at": receipt.submitted_at.isoformat(),
     }
 
 
@@ -652,6 +738,8 @@ def list_leads(
     segment: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    q: str | None = Query(default=None, max_length=120),
+    sort: Literal["priority", "confidence", "newest", "oldest"] = "priority",
     actor: ActorContext = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
@@ -672,18 +760,61 @@ def list_leads(
             (Lead.created_by_membership_id == actor.membership_id) | (Lead.id.in_(assigned_lead_ids))
         )
 
-    if status_filter:
+    if status_filter == "pending":
+        stmt = stmt.where(Lead.status.in_(["received", "review", "ready"]))
+    elif status_filter == "canonical":
+        stmt = stmt.where(Lead.status != "duplicate")
+    elif status_filter == "new":
+        stmt = stmt.where(Lead.status != "duplicate", Lead.created_at >= get_tenant_now(actor.tenant) - timedelta(days=7))
+    elif status_filter == "converted":
+        stmt = stmt.where(Lead.id.in_(select(Opportunity.originating_lead_id).where(Opportunity.tenant_id == actor.tenant_id)))
+    elif status_filter:
         stmt = stmt.where(Lead.status == status_filter)
     if source:
         stmt = stmt.where(Lead.source == source)
     if segment:
         stmt = stmt.where(Lead.segment == segment)
 
-    stmt = stmt.order_by(Lead.priority_score.desc().nullslast(), Lead.created_at.desc()).offset(offset).limit(limit)
+    if q and q.strip():
+        query = q.strip()
+        stmt = stmt.where(or_(
+            cast(Lead.id, String).icontains(query, autoescape=True),
+            Lead.external_id.icontains(query, autoescape=True),
+            Lead.raw_organization_name.icontains(query, autoescape=True),
+            Lead.raw_contact_name.icontains(query, autoescape=True),
+            Lead.department.icontains(query, autoescape=True),
+            Lead.product.icontains(query, autoescape=True),
+            Lead.organization_id.in_(select(Organization.id).where(
+                Organization.tenant_id == actor.tenant_id,
+                Organization.canonical_name.icontains(query, autoescape=True),
+            )),
+            Lead.contact_id.in_(select(Contact.id).where(
+                Contact.tenant_id == actor.tenant_id, Contact.full_name.icontains(query, autoescape=True),
+            )),
+        ))
+
+    order = {
+        "priority": (Lead.priority_score.desc().nullslast(), Lead.created_at.desc()),
+        "confidence": (Lead.confidence_score.desc().nullslast(), Lead.created_at.desc()),
+        "newest": (Lead.created_at.desc(),),
+        "oldest": (Lead.created_at.asc(),),
+    }
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    stmt = stmt.order_by(*order[sort], Lead.id).offset(offset).limit(limit)
     rows = db.execute(stmt).scalars().all()
+    owners = dict(db.execute(
+        select(Opportunity.originating_lead_id, Membership.full_name)
+        .join(Assignment, (Assignment.tenant_id == Opportunity.tenant_id) & (Assignment.opportunity_id == Opportunity.id))
+        .join(Membership, (Membership.tenant_id == Assignment.tenant_id) & (Membership.id == Assignment.rep_membership_id))
+        .where(
+            Opportunity.tenant_id == actor.tenant_id, Opportunity.originating_lead_id.in_([lead.id for lead in rows]),
+            Assignment.ended_at.is_(None),
+        )
+    ).all()) if rows else {}
     return {
-        "items": [_serialize_lead(db, ld) for ld in rows],
-        "next_cursor": offset + len(rows) if len(rows) == limit else None,
+        "items": [dict(_serialize_lead(db, lead), assigned_representative=owners.get(lead.id)) for lead in rows],
+        "total": total,
+        "next_cursor": offset + len(rows) if offset + len(rows) < total else None,
     }
 
 
@@ -948,6 +1079,8 @@ def routing_commit(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"manager", "admin"}, "approve and commit lead assignments")
+    if req.selected_proposals and not (req.override_reason or "").strip():
+        raise api_error(422, "assignment_reason_required", "Explain why the proposed representative was changed.")
     run = db.execute(
         select(RoutingRun).where(RoutingRun.id == run_id, RoutingRun.tenant_id == actor.tenant_id)
     ).scalar_one_or_none()
@@ -961,7 +1094,10 @@ def routing_commit(
             run=run,
             expected_version=req.expected_version,
             selected_mode=req.selected_mode,
-            selected_proposals=req.selected_proposals,
+            selected_proposals=[
+                {key: item[key] for key in ("opportunity_id", "rep_membership_id") if key in item}
+                for item in req.selected_proposals
+            ] if req.selected_proposals else None,
             override_reason=req.override_reason,
             actor_membership_id=actor.membership_id,
             actor_name=actor.membership.full_name,
@@ -980,6 +1116,28 @@ def routing_commit(
 # ---------------------------------------------------------------------------
 # Opportunities, Timeline Activities & Stage Transitions
 # ---------------------------------------------------------------------------
+
+@app.post("/v1/routing/runs/{run_id}/reject")
+def reject_routing_plan(run_id: str, req: RejectRoutingPlanRequest, actor: ActorContext = Depends(get_current_actor), db: Session = Depends(get_db)):
+    require_roles(actor, {"manager", "admin"}, "reject a proposed assignment plan")
+    begin_sqlite_write(db)
+    run = db.scalar(select(RoutingRun).where(
+        RoutingRun.id == run_id, RoutingRun.tenant_id == actor.tenant_id,
+    ).with_for_update())
+    if run is None:
+        raise api_error(404, "routing_run_not_found", "Routing preview run not found.")
+    if run.status != "preview" or run.version != req.expected_version:
+        raise api_error(409, "stale_routing_preview", "The assignment plan changed before you could reject it.")
+    run.status = "stale"
+    run.version += 1
+    record_audit(
+        db, tenant_id=actor.tenant_id, actor_membership_id=actor.membership_id, actor_name=actor.membership.full_name,
+        action="routing_plan_rejected", entity_type="routing_run", entity_id=run.id, revision=run.version,
+        change={"reason": req.reason}, correlation_id=actor.correlation_id,
+    )
+    db.commit()
+    return {"run_id": run.id, "status": "rejected"}
+
 
 @app.get("/v1/opportunities")
 def list_opportunities(
@@ -1608,7 +1766,8 @@ def update_policies(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"admin", "operations"}, "update scoring and routing policies")
-    tenant = actor.tenant
+    begin_sqlite_write(db)
+    tenant = db.scalar(select(Tenant).where(Tenant.id == actor.tenant_id).with_for_update().execution_options(populate_existing=True))
     if tenant.policy_version != req.expected_policy_version:
         raise api_error(status.HTTP_409_CONFLICT, "stale_policy_version", "Policy settings were updated elsewhere. Refresh first.")
 
