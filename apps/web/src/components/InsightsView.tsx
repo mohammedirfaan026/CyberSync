@@ -135,68 +135,78 @@ export function InsightsView({ token, role, onOpenOpportunity, onNavigate }: Pro
         <button
           type="button"
           onClick={() => setDrillKind("open")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-5 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(79,70,229,0.08)] hover:border-[#C7D2FE]"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#475569]">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#64748B]">
             <span>Expected pipeline value</span>
-            <ArrowUpRight className="h-4 w-4 text-[#0D7A6F]" aria-hidden="true" />
+            <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4F46E5] group-hover:bg-[#4F46E5] group-hover:text-white transition-colors">
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">
+          <div className="mt-3 font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">
             {primaryMoney
               ? formatCurrency(primaryMoney.illustrative_expected_value, primaryMoney.currency)
               : "No priced deals"}
           </div>
-          <p className="mt-1.5 text-xs text-[#475569]">
+          <p className="mt-1.5 text-xs text-[#64748B]">
             Demo forecast estimate from {primaryMoney?.included_count ?? 0} priced deals · Click to inspect
           </p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#4F46E5] to-[#7C3AED] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
         <button
           type="button"
           onClick={() => setDrillKind("stalled")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-5 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(16,185,129,0.08)] hover:border-[#A7F3D0]"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#475569]">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#64748B]">
             <span>Follow-up compliance</span>
-            <ArrowUpRight className="h-4 w-4 text-[#0D7A6F]" aria-hidden="true" />
+            <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#059669] group-hover:bg-[#059669] group-hover:text-white transition-colors">
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">{compliancePct}% on track</div>
-          <p className="mt-1.5 text-xs text-[#475569]">
+          <div className="mt-3 font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">{compliancePct}% on track</div>
+          <p className="mt-1.5 text-xs text-[#64748B]">
             {stalledCount} overdue across {openCount} open deals · Click to drill down
           </p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#10B981] to-[#34D399] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
         <button
           type="button"
           onClick={() => setDrillKind("uncovered")}
-          className="rounded-xl border border-[#E4E7EC] bg-white p-5 text-left transition-colors hover:border-[#0D7A6F]"
+          className="group relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5 text-left transition-all hover:shadow-[0_4px_16px_rgba(59,130,246,0.08)] hover:border-[#BFDBFE]"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#475569]">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[#64748B]">
             <span>Assignment coverage</span>
-            <ArrowUpRight className="h-4 w-4 text-[#0D7A6F]" aria-hidden="true" />
+            <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EFF6FF] text-[#2563EB] group-hover:bg-[#2563EB] group-hover:text-white transition-colors">
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </div>
           </div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0B5B53]">{coveragePct}% covered</div>
-          <p className="mt-1.5 text-xs text-[#475569]">
+          <div className="mt-3 font-display text-3xl font-extrabold tracking-tight text-[#2563EB]">{coveragePct}% covered</div>
+          <p className="mt-1.5 text-xs text-[#64748B]">
             {uncoveredCount} waiting for a specialist owner · Click to view
           </p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-[#2563EB] to-[#3B82F6] opacity-0 group-hover:opacity-100 transition-opacity"></div>
         </button>
 
-        <div className="rounded-xl border border-[#E4E7EC] bg-white p-5">
-          <div className="text-xs font-medium text-[#475569]">Duplicates & review backlog</div>
-          <div className="mt-2 font-display text-2xl font-semibold text-[#0E1B2A]">
-            {data.funnel.repeat_duplicates} merged
+        <div className="relative overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white p-5">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">Duplicates & review backlog</div>
+          <div className="mt-3 font-display text-3xl font-extrabold tracking-tight text-[#0F172A]">
+            {data.funnel.repeat_duplicates} <span className="text-sm font-semibold text-[#64748B]">merged</span>
           </div>
-          <p className="mt-1.5 text-xs text-[#475569]">
+          <p className="mt-1.5 text-xs text-[#64748B]">
             {data.funnel.review_count} inquiries need human checks from {data.funnel.raw_submissions} total entries.
           </p>
+          <div className="absolute bottom-0 left-0 right-0 h-1 bg-[#CBD5E1]"></div>
         </div>
       </div>
 
       {/* Synthetic Estimate Transparency Notice */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-[#BFE3DC] bg-[#EAF4F2]/55 px-4 py-3 text-xs text-[#0B5B53]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="flex items-start gap-3 rounded-2xl border border-[#C7D2FE] bg-[#EEF2FF]/60 px-5 py-3.5 text-xs text-[#4338CA] shadow-sm">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" aria-hidden="true" />
         <div>
-          <span className="font-semibold">Synthetic & demo estimate notice:</span> Revenue forecasts and conversion
+          <span className="font-bold">Synthetic & demo estimate notice:</span> Revenue forecasts and conversion
           probabilities shown in this environment are simulated benchmark estimates calibrated on historical demo fixtures,
           not live commercial accounting figures.
         </div>
@@ -204,27 +214,35 @@ export function InsightsView({ token, role, onOpenOpportunity, onNavigate }: Pro
 
       {/* Narrative Columns: Lead Sources & Territory Balance */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-[#E4E7EC] bg-white p-5">
-          <h2 className="font-display text-base font-semibold text-[#0E1B2A]">Best-performing lead sources</h2>
-          <p className="mt-1 text-xs text-[#475569]">
-            Channels generating unique inquiries and moving into active sales evaluations.
-          </p>
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#0F172A]">Best-performing lead sources</h2>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Channels generating unique inquiries and moving into active sales evaluations.
+              </p>
+            </div>
+            <span className="rounded-lg bg-[#EEF2FF] px-2 py-1 text-[11px] font-bold text-[#4F46E5]">Conversion</span>
+          </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-5 space-y-3.5">
             {sortedSources.map((src) => {
               const ratePct = src.rate !== null ? Math.round(src.rate * 100) : 0;
               return (
-                <div key={src.source} className="space-y-1.5 rounded-lg border border-[#F2F4F3] bg-[#FAF9F6] p-3">
+                <div key={src.source} className="space-y-1.5 rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-3.5 transition-colors hover:bg-white hover:border-[#CBD5E1]">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="font-semibold text-[#0E1B2A]">
+                    <span className="font-semibold text-[#0F172A]">
                       {humanizeLabel(SOURCE_LABELS, src.source, src.source)}
                     </span>
-                    <span className="text-xs font-medium text-[#0B5B53]">
+                    <span className="text-xs font-bold text-[#4F46E5]">
                       {src.qualified}/{src.canonical_leads} approved ({ratePct}%)
                     </span>
                   </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-[#E4E7EC]">
-                    <div className="h-full rounded-full bg-[#0D7A6F]" style={{ width: `${ratePct}%` }} />
+                  <div className="h-2.5 overflow-hidden rounded-full bg-[#E2E8F0]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#4F46E5] to-[#7C3AED]"
+                      style={{ width: `${ratePct}%` }}
+                    />
                   </div>
                 </div>
               );
@@ -232,30 +250,40 @@ export function InsightsView({ token, role, onOpenOpportunity, onNavigate }: Pro
           </div>
         </section>
 
-        <section className="rounded-xl border border-[#E4E7EC] bg-white p-5">
-          <h2 className="font-display text-base font-semibold text-[#0E1B2A]">Workload balance by territory</h2>
-          <p className="mt-1 text-xs text-[#475569]">
-            Open pipeline volume compared with overdue deals across each healthcare region.
-          </p>
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#0F172A]">Workload balance by territory</h2>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Open pipeline volume compared with overdue deals across each healthcare region.
+              </p>
+            </div>
+            <span className="rounded-lg bg-[#F8FAFC] px-2 py-1 text-[11px] font-bold text-[#64748B] border border-[#E2E8F0]">Territories</span>
+          </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-5 space-y-3.5">
             {data.territory_breakdown.map((tb) => (
               <div
                 key={tb.territory}
-                className="flex items-center justify-between rounded-lg border border-[#F2F4F3] bg-[#FAF9F6] p-3"
+                className="flex items-center justify-between rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] p-3.5 transition-colors hover:bg-white hover:border-[#CBD5E1]"
               >
                 <div>
-                  <div className="text-sm font-semibold text-[#0E1B2A]">
+                  <div className="text-sm font-semibold text-[#0F172A]">
                     {TERRITORY_LABELS[tb.territory] || tb.territory}
                   </div>
-                  <div className="text-xs text-[#475569]">
-                    {tb.open} open · {tb.won} won · {tb.lost} lost
+                  <div className="mt-0.5 text-xs text-[#64748B]">
+                    {tb.open} active · {tb.won} won · {tb.lost} lost
                   </div>
                 </div>
-                <StatusChip
-                  label={tb.stalled > 0 ? `${tb.stalled} overdue` : "On track"}
-                  tone={tb.stalled > 0 ? "risk" : "ok"}
-                />
+                <div className="text-right">
+                  <div className="text-xs font-semibold tabular-nums text-[#0F172A]">{tb.stalled} overdue</div>
+                  <div className="mt-1">
+                    <StatusChip
+                      label={tb.stalled > 0 ? `${tb.stalled} urgent` : "On schedule"}
+                      tone={tb.stalled > 0 ? "risk" : "ok"}
+                    />
+                  </div>
+                </div>
               </div>
             ))}
           </div>

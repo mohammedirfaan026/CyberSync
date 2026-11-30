@@ -7,15 +7,15 @@ type Size = "sm" | "md" | "lg";
 
 const VARIANT_CLASSES: Record<Variant, string> = {
   primary:
-    "bg-[#0D7A6F] text-white border border-transparent hover:bg-[#0A635A] shadow-[0_1px_2px_rgba(14,27,42,0.08)]",
+    "bg-[#4F46E5] text-white border border-transparent hover:bg-[#4338CA] shadow-[0_1px_3px_rgba(79,70,229,0.3)]",
   secondary:
-    "bg-white text-[#0E1B2A] border border-[#CBD5E1] hover:bg-[#F2F4F3]",
+    "bg-white text-[#1E293B] border border-[#CBD5E1] hover:bg-[#F8FAFC] shadow-[0_1px_2px_rgba(0,0,0,0.04)]",
   subtle:
-    "bg-[#EAF4F2] text-[#0B5B53] border border-[#BFE3DC] hover:bg-[#DCEEEB]",
+    "bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE] hover:bg-[#E0E7FF]",
   ghost:
-    "bg-transparent text-[#475569] border border-transparent hover:bg-[#F2F4F3] hover:text-[#0E1B2A]",
+    "bg-transparent text-[#64748B] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A]",
   danger:
-    "bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] hover:bg-[#FEE2E2]",
+    "bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] hover:bg-[#FEE2E2]",
 };
 
 const SIZE_CLASSES: Record<Size, string> = {
