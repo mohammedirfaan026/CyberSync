@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +31,15 @@ REQUIRED_FEATURES = {
 
 def load_model_bundle(artifact_path: Path | None = None) -> dict[str, Any] | None:
     path = artifact_path or DEFAULT_ARTIFACT_PATH
-    if not path.is_file():
+    try:
+        revision = path.stat()
+    except OSError:
         return None
+    return _load_model_revision(path.resolve(), revision.st_mtime_ns, revision.st_size, revision.st_ino)
+
+
+@lru_cache(maxsize=4)
+def _load_model_revision(path: Path, modified_ns: int, size: int, inode: int) -> dict[str, Any] | None:
     try:
         bundle = joblib.load(path)
         if not isinstance(bundle, dict) or "pipeline" not in bundle or "model_version" not in bundle:
@@ -67,11 +75,11 @@ def build_qualification_features(
     value_known = 1 if (estimated_value_lakhs is not None and estimated_value_lakhs > 0) else 0
     est_val_log = math.log1p(float(estimated_value_lakhs)) if value_known else 0.0
     return {
-        "segment": (segment or "hospital").lower(),
-        "source": (source or "website").lower(),
-        "intent": (intent or "product_inquiry").lower(),
-        "urgency": (urgency or "this_quarter").lower(),
-        "territory": (territory or "BLR-CENTRAL").upper(),
+        "segment": segment.lower() if segment else None,
+        "source": source.lower() if source else None,
+        "intent": intent.lower() if intent else None,
+        "urgency": urgency.lower() if urgency else None,
+        "territory": territory.upper() if territory else None,
         "prior_interactions_count": max(0, int(prior_interactions_count)),
         "has_territory_coverage": 1 if has_territory_coverage else 0,
         "evidence_completeness": round(max(0.0, min(1.0, float(evidence_completeness))), 4),
@@ -100,7 +108,7 @@ def predict_conversion_60d(
             "reason": "Model artifact is missing or incompatible; priority scoring remains active.",
         }
 
-    missing = REQUIRED_FEATURES - set(features.keys())
+    missing = {key for key in REQUIRED_FEATURES if features.get(key) is None}
     if missing:
         return {
             "available": False,

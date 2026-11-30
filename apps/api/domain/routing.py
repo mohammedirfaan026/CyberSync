@@ -7,10 +7,11 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+from apps.api.db import begin_sqlite_write
 from apps.api.domain.audit import get_tenant_now, record_audit
 from apps.api.models import (
     Activity,
@@ -674,10 +675,7 @@ def _acquire_commit_locks(db: Session, *, tenant_id: str, run_id: str, opp_ids: 
                 .with_for_update()
             ).all()
     elif dialect == "sqlite":
-        # Upgrade transaction cleanly to write lock; if a read snapshot already began, restart as IMMEDIATE
-        if db.in_transaction():
-            db.rollback()
-        db.execute(text("BEGIN IMMEDIATE"))
+        begin_sqlite_write(db)
 
 
 def commit_routing_run(

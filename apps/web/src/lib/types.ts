@@ -180,6 +180,7 @@ export interface OpportunityItem {
   territory: string;
   stage: string;
   close_reason: string | null;
+  closure_evidence?: { kind: string; reference: string } | null;
   amount: number | null;
   currency: string;
   priority_score: number;

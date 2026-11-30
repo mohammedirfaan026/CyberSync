@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  --font-sans: "IBM Plex Sans";
+  --font-display: "Plus Jakarta Sans Variable";
   --bg-canvas: #faf9f6;
   --bg-surface: #ffffff;
   --bg-muted: #f2f4f3;

@@ -1,77 +1,120 @@
 {
-  "model_version": "conversion_logreg_v1.0.0",
+  "model_version": "conversion_logreg_v1.1.0",
   "training_label": "Simulated estimate \u00b7 synthetic training data",
   "horizon_days": 60,
   "seed": 20261130,
-  "selected_C": 1.0,
+  "selected_C": 0.3,
   "split_summary": {
     "total_generated": 4200,
     "excluded_immature_lt_60d": 549,
-    "excluded_cross_window_org_rows": 1853,
-    "train_samples": 1544,
-    "validation_samples": 114,
-    "test_samples": 140,
+    "excluded_cross_window_org_rows": 1265,
+    "excluded_label_overlap_rows": 1273,
+    "train_samples": 918,
+    "validation_samples": 43,
+    "test_samples": 152,
     "train_organizations": 195,
     "validation_organizations": 50,
     "test_organizations": 55,
     "train_time_range": [
       "2025-10-06T00:09:19.083726+00:00",
-      "2026-05-31T00:02:58.252871+00:00"
+      "2026-02-22T06:32:53.924586+00:00"
     ],
     "test_time_range": [
-      "2026-07-27T08:34:13.473092+00:00",
+      "2026-07-19T21:46:43.454742+00:00",
       "2026-09-30T20:19:34.852878+00:00"
     ]
   },
   "held_out_test": {
     "model": {
-      "prevalence": 0.5786,
-      "brier_score": 0.1969,
-      "average_precision": 0.8252,
-      "roc_auc": 0.7606,
-      "mean_predicted": 0.5437
+      "prevalence": 0.5592,
+      "brier_score": 0.1974,
+      "average_precision": 0.8037,
+      "roc_auc": 0.7601,
+      "mean_predicted": 0.5468,
+      "threshold": 0.4,
+      "precision": 0.6696,
+      "recall": 0.8824,
+      "f1": 0.7614,
+      "log_loss": 0.5765,
+      "confusion_matrix": [
+        [
+          30,
+          37
+        ],
+        [
+          10,
+          75
+        ]
+      ],
+      "top_10_percent_precision": 0.9375,
+      "top_10_percent_lift": 1.6765,
+      "top_10_percent_count": 16
     },
     "baseline_training_prevalence": {
-      "prevalence": 0.5786,
-      "brier_score": 0.2443,
-      "average_precision": 0.5786,
+      "prevalence": 0.5592,
+      "brier_score": 0.2466,
+      "average_precision": 0.5592,
       "roc_auc": 0.5,
-      "mean_predicted": 0.5557
+      "mean_predicted": 0.5675,
+      "threshold": 0.5,
+      "precision": 0.5592,
+      "recall": 1.0,
+      "f1": 0.7173,
+      "log_loss": 0.6863,
+      "confusion_matrix": [
+        [
+          0,
+          67
+        ],
+        [
+          0,
+          85
+        ]
+      ],
+      "top_10_percent_precision": 0.375,
+      "top_10_percent_lift": 0.6706,
+      "top_10_percent_count": 16
     },
-    "brier_improvement": 0.0474,
-    "ap_lift": 0.2466
+    "brier_improvement": 0.0492,
+    "ap_lift": 0.2445
   },
   "calibration_bins": [
     {
       "bin": 1,
-      "predicted_mean": 0.2383,
-      "observed_rate": 0.1786,
-      "count": 28
+      "predicted_mean": 0.2497,
+      "observed_rate": 0.2258,
+      "count": 31
     },
     {
       "bin": 2,
-      "predicted_mean": 0.4096,
-      "observed_rate": 0.5714,
-      "count": 28
+      "predicted_mean": 0.4196,
+      "observed_rate": 0.4333,
+      "count": 30
     },
     {
       "bin": 3,
-      "predicted_mean": 0.5564,
-      "observed_rate": 0.5714,
-      "count": 28
+      "predicted_mean": 0.5415,
+      "observed_rate": 0.6333,
+      "count": 30
     },
     {
       "bin": 4,
       "predicted_mean": 0.6898,
-      "observed_rate": 0.7143,
-      "count": 28
+      "observed_rate": 0.6333,
+      "count": 30
     },
     {
       "bin": 5,
-      "predicted_mean": 0.8245,
-      "observed_rate": 0.8571,
-      "count": 28
+      "predicted_mean": 0.8339,
+      "observed_rate": 0.871,
+      "count": 31
     }
   ],
+  "cpu_measurements": {
+    "training_seconds": 0.1076,
+    "prediction_p50_ms": 3.416,
+    "prediction_p95_ms": 4.074,
+    "timed_predictions": 40
+  },
   "quality_assessment": "Regularized logistic regression improves Brier score and ranking (ROC-AUC / Average Precision) over the training-prevalence baseline on unseen organizations in the latest time window."
 }

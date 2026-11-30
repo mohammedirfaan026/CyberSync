@@ -127,6 +127,8 @@ def run_sla_sweep(
                 Opportunity.stage.notin_(["won", "lost"]),
                 Opportunity.followup_due_at.is_not(None),
             )
+            .order_by(Opportunity.id)
+            .with_for_update()
         )
         .scalars()
         .all()

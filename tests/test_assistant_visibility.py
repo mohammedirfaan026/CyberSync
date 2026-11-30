@@ -198,7 +198,7 @@ def test_assistant_record_visibility_for_rep_vs_manager_and_closed_exclusion(api
                 ]
             }
 
-    def fake_post(url, *, json: dict, timeout: float):
+    def fake_post(url, *, json: dict, timeout: float, headers: dict):
         text_prompt = json["contents"][0]["parts"][0]["text"]
         _, facts_json = text_prompt.split("FACTS:\n", 1)
         captured_payloads.append(__import__("json").loads(facts_json))

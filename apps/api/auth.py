@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 
 import jwt
@@ -55,8 +56,10 @@ def api_error(
     )
 
 
-def create_access_token(membership: Membership, hours: int = 24) -> str:
+def create_access_token(membership: Membership, hours: int = 2) -> str:
     settings = load_settings()
+    if not settings.demo_mode:
+        raise RuntimeError("Local tokens may only be issued in demo mode.")
     now = datetime.now(timezone.utc)
     payload = {
         "sub": membership.auth_user_id,
@@ -72,15 +75,27 @@ def create_access_token(membership: Membership, hours: int = 24) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
+@lru_cache(maxsize=4)
+def _signing_keys(url: str) -> jwt.PyJWKClient:
+    return jwt.PyJWKClient(url, timeout=3)
+
+
 def decode_access_token(token: str) -> dict[str, Any]:
     settings = load_settings()
     try:
+        if settings.demo_mode:
+            key = settings.jwt_secret
+            algorithms = ["HS256"]
+        else:
+            key = _signing_keys(settings.jwks_url).get_signing_key_from_jwt(token).key
+            algorithms = ["RS256", "ES256"]
         return jwt.decode(
             token,
-            settings.jwt_secret,
-            algorithms=["HS256"],
+            key,
+            algorithms=algorithms,
             issuer=settings.jwt_issuer,
             audience=settings.jwt_audience,
+            options={"require": ["exp", "sub", "iss", "aud"]},
         )
     except jwt.PyJWTError as exc:
         raise api_error(
@@ -93,6 +108,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
 def get_current_actor(
     authorization: str | None = Header(default=None),
     x_correlation_id: str | None = Header(default=None),
+    x_tenant_id: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> ActorContext:
     correlation_id = x_correlation_id or str(uuid.uuid4())
@@ -106,21 +122,29 @@ def get_current_actor(
 
     token = authorization.split(" ", 1)[1].strip()
     claims = decode_access_token(token)
-    membership_id = claims.get("membership_id")
-    tenant_id = claims.get("tenant_id")
-    if not membership_id or not tenant_id:
+    demo_mode = load_settings().demo_mode
+    tenant_selector = claims.get("tenant_id") if demo_mode else x_tenant_id
+    try:
+        tenant_id = str(uuid.UUID(str(tenant_selector)))
+    except ValueError as exc:
         raise api_error(
             status.HTTP_401_UNAUTHORIZED,
-            "invalid_claims",
-            "Session token is missing membership details.",
+            "tenant_required",
+            "Select a valid workspace to continue.",
             correlation_id=correlation_id,
-        )
+        ) from exc
 
-    membership = db.execute(
-        select(Membership).where(Membership.id == membership_id, Membership.tenant_id == tenant_id)
-    ).scalar_one_or_none()
+    set_tenant_rls_context(db, tenant_id)
+    membership_query = select(Membership).where(
+        Membership.tenant_id == tenant_id,
+        Membership.auth_user_id == claims["sub"],
+    )
+    if demo_mode:
+        membership_query = membership_query.where(Membership.id == claims.get("membership_id"))
+
+    membership = db.execute(membership_query).scalar_one_or_none()
     tenant = db.execute(select(Tenant).where(Tenant.id == tenant_id)).scalar_one_or_none()
-    if membership is None or tenant is None:
+    if membership is None or tenant is None or tenant.is_demo != demo_mode:
         raise api_error(
             status.HTTP_401_UNAUTHORIZED,
             "membership_not_found",
@@ -128,7 +152,6 @@ def get_current_actor(
             correlation_id=correlation_id,
         )
 
-    set_tenant_rls_context(db, tenant.id)
     return ActorContext(membership=membership, tenant=tenant, correlation_id=correlation_id)
 
 

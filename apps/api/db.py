@@ -50,11 +50,41 @@ def init_db(target_engine=None) -> None:
     Base.metadata.create_all(bind=eng)
 
 
+def verify_production_database() -> None:
+    """Fail startup if migrations are missing or the runtime account bypasses RLS."""
+    with get_engine().connect() as connection:
+        ready = connection.scalar(text(
+            "SELECT row_security_active('memberships'::regclass) "
+            "AND row_security_active('jobs'::regclass) "
+            "AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '002_runtime_alignment.sql')"
+        ))
+        if not ready:
+            raise RuntimeError("Apply PostgreSQL migrations and use a non-owner runtime role subject to RLS.")
+
+
+def begin_sqlite_write(session: Session) -> None:
+    """Serialize a read-before-write command on the local demo database."""
+    if session.get_bind().dialect.name == "sqlite":
+        transaction = session.get_transaction()
+        if transaction is not None and session.info.get("sqlite_write_transaction") is transaction:
+            return
+        session.execute(text("BEGIN IMMEDIATE"))
+        session.info["sqlite_write_transaction"] = session.get_transaction()
+
+
 def set_tenant_rls_context(session: Session, tenant_id: str) -> None:
     """Bind transaction-local tenant ID when connected to PostgreSQL with RLS enabled."""
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         session.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": tenant_id})
+        session.info["tenant_id"] = tenant_id
+
+
+@event.listens_for(Session, "after_begin")
+def restore_tenant_context(session, transaction, connection) -> None:
+    tenant_id = session.info.get("tenant_id")
+    if tenant_id and not transaction.nested and connection.dialect.name == "postgresql":
+        connection.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": tenant_id})
 
 
 def get_db() -> Generator[Session, None, None]:

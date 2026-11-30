@@ -88,7 +88,11 @@ export function OpportunitiesView({
   // Activity logging form state
   const [logKind, setLogKind] = useState<"call" | "email" | "meeting" | "note">("call");
   const [logNote, setLogNote] = useState("");
+  const [interactionCompleted, setInteractionCompleted] = useState(false);
   const [nextDays, setNextDays] = useState("2");
+  const [pendingStage, setPendingStage] = useState("");
+  const [stageReason, setStageReason] = useState("");
+  const [closureKind, setClosureKind] = useState("purchase_order");
   const [quickDrawerOpen, setQuickDrawerOpen] = useState(false);
 
   // Evidence expandable drawer
@@ -160,31 +164,26 @@ export function OpportunitiesView({
 
   const handleLogActivity = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!detail) return;
+    if (!detail || !logNote.trim()) return;
     setBusy(true);
     setError(null);
     setNotice(null);
-    const defaultNotes: Record<string, string> = {
-      call: `Completed follow-up call with ${detail.contact_name || detail.organization_name}.`,
-      email: `Sent requested specification and follow-up information.`,
-      meeting: `Held review session with ${detail.department || detail.organization_name}.`,
-      note: `Recorded account follow-up update.`,
-    };
+    const completed = logKind !== "note" && interactionCompleted;
     try {
       await apiFetch(`/v1/opportunities/${detail.id}/activities`, {
         method: "POST",
         token,
         body: {
           kind: logKind,
-          completed: true,
-          note: logNote.trim() || defaultNotes[logKind],
-          next_followup_days: Number(nextDays || 2),
-          expected_due_version: detail.due_version,
+          is_completed_interaction: completed,
+          note: logNote.trim(),
+          next_followup_days: completed ? Number(nextDays || 2) : undefined,
         },
       });
       setLogNote("");
+      setInteractionCompleted(false);
       setQuickDrawerOpen(false);
-      setNotice("Interaction logged and next follow-up date updated.");
+      setNotice(completed ? "Customer interaction saved and follow-up scheduled." : "Activity saved.");
       await Promise.all([loadList(), loadDetail(detail.id)]);
       onDataChanged();
     } catch (err) {
@@ -196,6 +195,13 @@ export function OpportunitiesView({
 
   const handleStageChange = async (newStage: string) => {
     if (!detail || newStage === detail.stage) return;
+    const closing = newStage === "won" || newStage === "lost";
+    const reopening = detail.stage === "won" || detail.stage === "lost";
+    if ((closing || reopening) && pendingStage !== newStage) {
+      setPendingStage(newStage);
+      setStageReason("");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -204,12 +210,16 @@ export function OpportunitiesView({
         method: "POST",
         token,
         body: {
-          stage: newStage,
+          target_stage: newStage,
           expected_version: detail.version,
-          close_reason: newStage === "lost" ? "Closed in opportunity workspace" : undefined,
+          close_reason: newStage === "lost" ? stageReason.trim() : undefined,
+          reopen_reason: reopening ? stageReason.trim() : undefined,
+          closure_evidence: newStage === "won" ? { kind: closureKind, reference: stageReason.trim() } : undefined,
         },
       });
       setNotice(`Stage updated to ${STAGE_LABELS[newStage] || formatKey(newStage)}.`);
+      setPendingStage("");
+      setStageReason("");
       await Promise.all([loadList(), loadDetail(detail.id)]);
       onDataChanged();
     } catch (err) {
@@ -234,6 +244,7 @@ export function OpportunitiesView({
   }
 
   const emailAllowed = Boolean(detail?.contact_consent?.email);
+  const isClosed = detail?.stage === "won" || detail?.stage === "lost";
   const phoneAllowed = Boolean(detail?.contact_consent?.phone);
   const consentMissing = detail ? !emailAllowed && !phoneAllowed : false;
   const canAcceptAiTask = role === "rep" || role === "manager" || role === "admin" || role === "operations";
@@ -350,7 +361,7 @@ export function OpportunitiesView({
                     <StatusChip label={STAGE_LABELS[opp.stage] || opp.stage} tone={stageTone(opp.stage)} />
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#475569]">
-                    <span>{opp.owner ? opp.owner.rep_name : "Unassigned"}</span>
+                    <span>{opp.owner ? opp.owner.rep_name : ["won", "lost"].includes(opp.stage) ? "Assignment ended" : "Unassigned"}</span>
                     <StatusChip
                       label={(SLA_LABELS[opp.sla_status] || { label: formatKey(opp.sla_status) }).label}
                       tone={(SLA_LABELS[opp.sla_status] || { tone: slaTone(opp.sla_status) }).tone}
@@ -375,11 +386,11 @@ export function OpportunitiesView({
                       label={(SLA_LABELS[detail.sla_status] || { label: formatKey(detail.sla_status) }).label}
                       tone={(SLA_LABELS[detail.sla_status] || { tone: slaTone(detail.sla_status) }).tone}
                     />
-                    {detail.owner ? (
+                    {!isClosed && (detail.owner ? (
                       <StatusChip label={`Owner: ${detail.owner.rep_name}`} tone="teal" />
                     ) : (
                       <StatusChip label="Needs owner" tone="warn" />
-                    )}
+                    ))}
                   </div>
 
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -390,7 +401,7 @@ export function OpportunitiesView({
                         {TERRITORY_LABELS[detail.territory] || detail.territory}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    {!isClosed && <div className="flex flex-wrap items-center gap-2">
                       {!detail.owner && role !== "rep" && (
                         <Button variant="primary" size="sm" onClick={() => onNavigate("assignments")}>
                           Assign team member
@@ -400,13 +411,13 @@ export function OpportunitiesView({
                         <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
                         Log interaction
                       </Button>
-                    </div>
+                    </div>}
                   </div>
 
                   {/* Next Action Strip */}
-                  <div className="rounded-lg border border-[#BFE3DC] bg-[#EAF4F2]/55 px-3.5 py-2.5 text-xs text-[#0E1B2A]">
+                  {!isClosed && <div className="rounded-lg border border-[#BFE3DC] bg-[#EAF4F2]/55 px-3.5 py-2.5 text-xs text-[#0E1B2A]">
                     <span className="font-semibold text-[#0B5B53]">Next action:</span> {nextActionText}
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Workspace Section Tabs */}
@@ -438,17 +449,17 @@ export function OpportunitiesView({
                 {/* TAB 1: OVERVIEW */}
                 {tab === "overview" && (
                   <div className="space-y-5">
-                    {consentMissing && (
+                    {!isClosed && consentMissing && (
                       <ConsentBlockedBanner reason="Direct phone and email permissions are missing for this buyer. Keep notes internal until consent is updated." />
                     )}
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3.5">
-                        <div className="text-xs text-[#475569]">Deal potential</div>
+                        <div className="text-xs text-[#475569]">{isClosed ? "Pre-close estimate" : "Deal potential"}</div>
                         <div className="mt-1 font-display text-lg font-semibold text-[#0E1B2A]">
                           {detail.amount ? formatCurrency(detail.amount, detail.currency) : "Not yet priced"}
                         </div>
-                        {detail.prediction?.available && detail.prediction.probability !== null && (
+                        {!isClosed && detail.prediction?.available && detail.prediction.probability !== null && (
                           <p className="mt-1 text-[11px] text-[#475569]">
                             Estimated likelihood ({detail.prediction.synthetic_label}):{" "}
                             {Math.round(detail.prediction.probability * 100)}%
@@ -468,15 +479,21 @@ export function OpportunitiesView({
                       </div>
 
                       <div className="rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] p-3.5">
-                        <div className="text-xs text-[#475569]">Next follow-up</div>
+                        <div className="text-xs text-[#475569]">{isClosed ? "Closed on" : "Next follow-up"}</div>
                         <div className="mt-1 text-sm font-semibold text-[#0E1B2A]">
-                          {formatShortDate(detail.followup_due_at)}
+                          {formatShortDate(isClosed ? detail.closed_at : detail.followup_due_at)}
                         </div>
                         <p className="mt-1 text-[11px] text-[#475569]">
                           Last contact: {detail.last_engaged_at ? formatShortDate(detail.last_engaged_at) : "None logged yet"}
                         </p>
                       </div>
                     </div>
+                    {detail.closure_evidence && (
+                      <div className="rounded-lg border border-[#E4E7EC] px-4 py-3 text-sm">
+                        <span className="font-semibold">{formatKey(detail.closure_evidence.kind)}</span>
+                        <p className="mt-1 text-[#475569]">{detail.closure_evidence.reference}</p>
+                      </div>
+                    )}
 
                     {/* Why this is important */}
                     <section className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4">
@@ -518,9 +535,12 @@ export function OpportunitiesView({
                       </div>
                       <select
                         aria-label="Opportunity stage"
-                        value={detail.stage}
+                        value={pendingStage || detail.stage}
                         disabled={busy}
-                        onChange={(e) => handleStageChange(e.target.value)}
+                        onChange={(e) => {
+                          if (e.target.value === detail.stage) setPendingStage("");
+                          else handleStageChange(e.target.value);
+                        }}
                         className="min-h-[42px] rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm font-medium text-[#0E1B2A]"
                       >
                         {Object.entries(STAGE_LABELS).map(([k, v]) => (
@@ -530,13 +550,35 @@ export function OpportunitiesView({
                         ))}
                       </select>
                     </div>
+                    {pendingStage && pendingStage !== detail.stage && (
+                      <form className="space-y-3 rounded-xl border border-[#E4E7EC] p-4" onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleStageChange(pendingStage);
+                      }}>
+                        {pendingStage === "won" && (
+                          <label className="block text-sm">Confirmation type
+                            <select className="ml-2 rounded border p-2" value={closureKind} onChange={(event) => setClosureKind(event.target.value)}>
+                              <option value="purchase_order">Purchase order</option>
+                              <option value="accepted_agreement">Accepted agreement</option>
+                              <option value="order_confirmation">Order confirmation</option>
+                              <option value="authorized_attestation">Authorized attestation</option>
+                            </select>
+                          </label>
+                        )}
+                        <label className="block text-sm">{pendingStage === "won" ? "Evidence reference or attestation" : "Reason"}
+                          <input className="mt-1 block w-full rounded border p-2" value={stageReason} onChange={(event) => setStageReason(event.target.value)} required minLength={3} maxLength={240} />
+                        </label>
+                        <Button type="submit" disabled={busy || stageReason.trim().length < 3}>Confirm {STAGE_LABELS[pendingStage]}</Button>
+                        <Button type="button" variant="secondary" onClick={() => setPendingStage("")}>Cancel</Button>
+                      </form>
+                    )}
                   </div>
                 )}
 
                 {/* TAB 2: ACTIVITY & QUICK LOGGER */}
                 {tab === "activity" && (
                   <div className="space-y-5">
-                    <form onSubmit={handleLogActivity} className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4 space-y-3">
+                    {!isClosed && <form onSubmit={handleLogActivity} className="rounded-xl border border-[#E4E7EC] bg-[#FAF9F6] p-4 space-y-3">
                       <div className="text-sm font-semibold text-[#0E1B2A]">Log an interaction</div>
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                         {(
@@ -563,15 +605,25 @@ export function OpportunitiesView({
                       </div>
                       <textarea
                         rows={2}
+                        required
+                        minLength={2}
+                        maxLength={2000}
                         value={logNote}
                         onChange={(e) => setLogNote(e.target.value)}
                         placeholder="Summarize the conversation or agreed next step..."
                         className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
                       />
+                      {logKind !== "note" && (
+                        <label className="flex items-center gap-2 text-sm">
+                          <input type="checkbox" checked={interactionCompleted} onChange={(event) => setInteractionCompleted(event.target.checked)} />
+                          Customer interaction completed
+                        </label>
+                      )}
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <label className="flex items-center gap-2 text-xs text-[#475569]">
                           <span>Next follow-up:</span>
                           <select
+                            disabled={!interactionCompleted || logKind === "note"}
                             value={nextDays}
                             onChange={(e) => setNextDays(e.target.value)}
                             className="min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0E1B2A]"
@@ -586,7 +638,7 @@ export function OpportunitiesView({
                           Save interaction
                         </Button>
                       </div>
-                    </form>
+                    </form>}
 
                     {detail.timeline && detail.timeline.length > 0 ? (
                       <ol className="space-y-3">
@@ -659,7 +711,7 @@ export function OpportunitiesView({
                 )}
 
                 {/* TAB 4: EMBEDDED AI COPILOT */}
-                {tab === "ai" && (
+                {tab === "ai" && (isClosed ? <p className="text-sm text-[#475569]">This opportunity is closed.</p> : (
                   <div className="space-y-3">
                     <div className="flex items-center gap-2 text-xs text-[#475569]">
                       <Sparkles className="h-4 w-4 text-[#0D7A6F]" aria-hidden="true" />
@@ -672,7 +724,7 @@ export function OpportunitiesView({
                       onTaskAccepted={() => loadDetail(detail.id)}
                     />
                   </div>
-                )}
+                ))}
 
                 {/* TAB 5: HISTORY & ORIGIN */}
                 {tab === "history" && (
@@ -692,7 +744,7 @@ export function OpportunitiesView({
                           ).
                         </p>
                       ) : (
-                        <p className="text-sm text-[#475569]">No team member assigned yet.</p>
+                        <p className="text-sm text-[#475569]">{isClosed ? "No active assignment." : "No team member assigned yet."}</p>
                       )}
                     </div>
 
@@ -749,14 +801,24 @@ export function OpportunitiesView({
           </div>
           <textarea
             rows={3}
+            required
+            minLength={2}
+            maxLength={2000}
             value={logNote}
             onChange={(e) => setLogNote(e.target.value)}
             placeholder="Write a brief note on what was discussed..."
             className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
           />
+          {logKind !== "note" && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={interactionCompleted} onChange={(event) => setInteractionCompleted(event.target.checked)} />
+              Customer interaction completed
+            </label>
+          )}
           <div>
             <label className="block text-xs font-semibold text-[#0E1B2A]">Next follow-up</label>
             <select
+              disabled={!interactionCompleted || logKind === "note"}
               value={nextDays}
               onChange={(e) => setNextDays(e.target.value)}
               className="mt-1.5 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm"

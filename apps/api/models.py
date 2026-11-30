@@ -21,7 +21,12 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+RECORD_ID = String(36).with_variant(UUID(as_uuid=False), "postgresql")
+JSON_DATA = JSON().with_variant(JSONB(), "postgresql")
 
 
 def new_uuid() -> str:
@@ -39,10 +44,10 @@ class Base(DeclarativeBase):
 class Tenant(Base):
     __tablename__ = "tenants"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    policy_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    policy_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     policy_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     demo_clock_offset_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -52,7 +57,7 @@ class PublicFormKey(Base):
     __tablename__ = "public_form_keys"
 
     form_key: Mapped[str] = mapped_column(String(120), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     channel_label: Mapped[str] = mapped_column(String(80), nullable=False, default="website")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -61,16 +66,16 @@ class PublicFormKey(Base):
 class Membership(Base):
     __tablename__ = "memberships"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     auth_user_id: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(160), nullable=False)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
-    manager_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    territory_set: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    skills: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    segments: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    manager_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
+    territory_set: Mapped[list[str]] = mapped_column(JSON_DATA, nullable=False, default=list)
+    skills: Mapped[list[str]] = mapped_column(JSON_DATA, nullable=False, default=list)
+    segments: Mapped[list[str]] = mapped_column(JSON_DATA, nullable=False, default=list)
     availability: Mapped[str] = mapped_column(String(24), nullable=False, default="available")
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
     performance_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.75)
@@ -88,10 +93,10 @@ class Membership(Base):
 class Organization(Base):
     __tablename__ = "organizations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     canonical_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    aliases: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    aliases: Mapped[list[str]] = mapped_column(JSON_DATA, nullable=False, default=list)
     org_type: Mapped[str] = mapped_column(String(32), nullable=False)
     city: Mapped[str] = mapped_column(String(80), nullable=False)
     territory: Mapped[str] = mapped_column(String(40), nullable=False)
@@ -110,9 +115,9 @@ class Organization(Base):
 class Contact(Base):
     __tablename__ = "contacts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     role_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
     specialty: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -120,7 +125,7 @@ class Contact(Base):
     phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     normalized_email: Mapped[str | None] = mapped_column(String(160), nullable=True)
     normalized_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    consent_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    consent_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     __table_args__ = (
@@ -134,13 +139,13 @@ class Contact(Base):
 class Lead(Base):
     __tablename__ = "leads"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     source: Mapped[str] = mapped_column(String(64), nullable=False)
     external_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     origin_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    contact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    organization_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
+    contact_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     raw_organization_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     raw_contact_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     raw_email: Mapped[str | None] = mapped_column(String(160), nullable=True)
@@ -158,16 +163,16 @@ class Lead(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="received")
-    canonical_lead_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    canonical_lead_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     priority_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     priority_band: Mapped[str | None] = mapped_column(String(16), nullable=True)
     confidence_score: Mapped[float | None] = mapped_column(Float, nullable=True)
-    score_breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    confidence_breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    candidate_matches_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    score_breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA, nullable=True)
+    confidence_breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA, nullable=True)
+    candidate_matches_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON_DATA, nullable=True)
     policy_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    created_by_membership_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_by_membership_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
@@ -197,9 +202,9 @@ class Lead(Base):
 class LeadEvidence(Base):
     __tablename__ = "lead_evidence"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    lead_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
     source_object_ref: Mapped[str | None] = mapped_column(String(240), nullable=True)
     row_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     checksum: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -227,11 +232,11 @@ class LeadEvidence(Base):
 class Opportunity(Base):
     __tablename__ = "opportunities"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    originating_lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    organization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    contact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    originating_lead_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    organization_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
+    contact_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     department: Mapped[str | None] = mapped_column(String(120), nullable=True)
     product: Mapped[str] = mapped_column(String(160), nullable=False)
     therapy_area: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -248,7 +253,7 @@ class Opportunity(Base):
     followup_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     due_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     sla_status: Mapped[str] = mapped_column(String(24), nullable=False, default="on_track")
-    prediction_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    prediction_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -274,18 +279,18 @@ class Opportunity(Base):
 class RoutingRun(Base):
     __tablename__ = "routing_runs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    requested_by_membership_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    opportunity_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    requested_by_membership_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    opportunity_ids_json: Mapped[list[str]] = mapped_column(JSON_DATA, nullable=False, default=list)
     mode: Mapped[str] = mapped_column(String(24), nullable=False, default="compare")
     snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    candidates_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    candidates_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     policy_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     solver_status: Mapped[str] = mapped_column(String(32), nullable=False)
-    greedy_result_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    optimized_result_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    comparison_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    greedy_result_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
+    optimized_result_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
+    comparison_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     selected_mode: Mapped[str | None] = mapped_column(String(24), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="preview")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -301,15 +306,15 @@ class RoutingRun(Base):
 class Assignment(Base):
     __tablename__ = "assignments"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    opportunity_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    rep_membership_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    routing_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    opportunity_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    rep_membership_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    routing_run_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     match_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    score_breakdown_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    score_breakdown_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     policy_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     decision_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -339,16 +344,16 @@ class Assignment(Base):
 class Activity(Base):
     __tablename__ = "activities"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    opportunity_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    actor_membership_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    opportunity_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    actor_membership_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     is_completed_interaction: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     note: Mapped[str] = mapped_column(Text, nullable=False)
     next_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     __table_args__ = (
@@ -363,20 +368,20 @@ class Activity(Base):
 class Recommendation(Base):
     __tablename__ = "recommendations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    opportunity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    opportunity_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
     intent: Mapped[str] = mapped_column(String(24), nullable=False)
     summary_text: Mapped[str] = mapped_column(Text, nullable=False)
     action_type: Mapped[str] = mapped_column(String(64), nullable=False)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
     rationale: Mapped[str] = mapped_column(Text, nullable=False)
-    evidence_refs_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    evidence_refs_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON_DATA, nullable=False, default=list)
     suggested_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     model_version: Mapped[str] = mapped_column(String(80), nullable=False)
     generation_status: Mapped[str] = mapped_column(String(32), nullable=False, default="grounded")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="generated")
-    accepted_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    accepted_task_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -391,12 +396,12 @@ class Recommendation(Base):
 class Notification(Base):
     __tablename__ = "notifications"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     event_key: Mapped[str] = mapped_column(String(160), nullable=False)
-    recipient_membership_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    opportunity_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    lead_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    recipient_membership_id: Mapped[str] = mapped_column(RECORD_ID, nullable=False)
+    opportunity_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
+    lead_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     notification_type: Mapped[str] = mapped_column(String(40), nullable=False)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
@@ -417,15 +422,15 @@ class Notification(Base):
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    actor_membership_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    actor_membership_id: Mapped[str | None] = mapped_column(RECORD_ID, nullable=True)
     actor_name: Mapped[str] = mapped_column(String(160), nullable=False)
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
     revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    redacted_change_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    redacted_change_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
@@ -433,16 +438,16 @@ class AuditLog(Base):
 class Job(Base):
     __tablename__ = "jobs"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    id: Mapped[str] = mapped_column(RECORD_ID, primary_key=True, default=new_uuid)
+    tenant_id: Mapped[str] = mapped_column(RECORD_ID, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     job_type: Mapped[str] = mapped_column(String(40), nullable=False)
-    input_refs_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    input_refs_json: Mapped[dict[str, Any]] = mapped_column(JSON_DATA, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
     lease_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA, nullable=True)
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

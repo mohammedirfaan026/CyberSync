@@ -7,7 +7,7 @@ import io
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -679,6 +679,13 @@ def resolve_lead_command(
         ).scalar_one_or_none()
         if canon is None:
             raise ValueError("NOT_FOUND: Canonical inquiry not found.")
+        if canon.id == lead.id or canon.status == "duplicate":
+            raise ValueError("Choose a separate, canonical inquiry for the duplicate link.")
+        if lead.status in {"qualified", "duplicate"} or db.scalar(select(Opportunity.id).where(
+            Opportunity.tenant_id == tenant.id,
+            Opportunity.originating_lead_id == lead.id,
+        )):
+            raise ValueError("CONFLICT: An inquiry with an existing commercial decision cannot be merged here.")
         lead.status = "duplicate"
         lead.canonical_lead_id = canon.id
         db.add(
@@ -796,6 +803,9 @@ def qualify_lead_command(
     if decision == "qualified":
         if not lead.organization_id and not lead.contact_id:
             raise ValueError("VALIDATION: Match or create a hospital/contact record before qualifying.")
+        therapy = lead.therapy_area or _infer_therapy_area(lead.product, None)
+        if not has_required_fields or not therapy:
+            raise ValueError("VALIDATION: Confirm the product, therapeutic area, customer segment and territory before qualifying.")
 
         # Compute offline 60-day prediction using strictly qualification-time features
         reps = db.execute(
@@ -808,20 +818,20 @@ def qualify_lead_command(
         has_cov = bool(lead.territory and any(lead.territory in (r.territory_set or []) for r in reps))
         prior_count = 0
         if lead.organization_id:
-            prior_count = len(
-                db.execute(
-                    select(Activity)
-                    .join(Opportunity, Activity.opportunity_id == Opportunity.id)
-                    .where(
-                        Opportunity.tenant_id == tenant.id,
-                        Opportunity.organization_id == lead.organization_id,
-                        Activity.is_completed_interaction.is_(True),
-                    )
+            prior_count = db.scalar(
+                select(func.count(Activity.id))
+                .join(Opportunity, Activity.opportunity_id == Opportunity.id)
+                .where(
+                    Opportunity.tenant_id == tenant.id,
+                    Opportunity.organization_id == lead.organization_id,
+                    Activity.tenant_id == tenant.id,
+                    Activity.is_completed_interaction.is_(True),
+                    Activity.kind.in_(["call", "meeting", "email"]),
+                    Activity.occurred_at <= now,
+                    Activity.created_at <= now,
                 )
-                .scalars()
-                .all()
-            )
-        est_lakhs = (float(lead.estimated_value) / 100000.0) if lead.estimated_value else None
+            ) or 0
+        est_lakhs = float(lead.estimated_value) / 100000.0 if lead.estimated_value and lead.currency == "INR" else None
         feats = build_qualification_features(
             segment=lead.segment,
             source=lead.source,
@@ -830,14 +840,18 @@ def qualify_lead_command(
             territory=lead.territory,
             prior_interactions_count=prior_count,
             has_territory_coverage=has_cov,
-            evidence_completeness=float(lead.confidence_score or 70.0) / 100.0,
+            evidence_completeness=float(lead.confidence_score or 0.0) / 100.0,
             estimated_value_lakhs=est_lakhs,
         )
-        prediction_result = predict_conversion_60d(
-            feats,
-            prediction_time=now,
-            artifact_path=load_settings().model_path,
-        )
+        if tenant.is_demo:
+            prediction_result = predict_conversion_60d(feats, prediction_time=now, artifact_path=load_settings().model_path)
+        else:
+            prediction_result = {
+                "available": False, "probability": None, "horizon_days": 60,
+                "predicted_at": now.isoformat(), "model_version": None,
+                "synthetic_label": "Estimate unavailable",
+                "reason": "No model evaluated on verified operational outcomes is deployed.",
+            }
 
         created_opp = Opportunity(
             tenant_id=tenant.id,
@@ -845,10 +859,10 @@ def qualify_lead_command(
             organization_id=lead.organization_id,
             contact_id=lead.contact_id,
             department=lead.department,
-            product=lead.product or "Diagnostic Solution",
-            therapy_area=lead.therapy_area or _infer_therapy_area(lead.product, None) or "Diagnostics",
-            segment=lead.segment or "hospital",
-            territory=lead.territory or "BLR-CENTRAL",
+            product=lead.product,
+            therapy_area=therapy,
+            segment=lead.segment,
+            territory=lead.territory,
             stage="qualified",
             amount=lead.estimated_value,
             currency=lead.currency or "INR",
@@ -888,16 +902,22 @@ def qualify_lead_command(
             )
             cands = [c for c in preview.candidates_json.get(created_opp.id, []) if c["eligible"]]
             if len(cands) == 1:
-                auto_assigned = commit_routing_run(
-                    db,
-                    tenant=tenant,
-                    run=preview,
-                    expected_version=preview.version,
-                    selected_mode="optimized",
-                    actor_membership_id=actor_membership_id,
-                    actor_name=actor_name,
-                    correlation_id=correlation_id,
-                )
+                try:
+                    with db.begin_nested():
+                        auto_assigned = commit_routing_run(
+                            db,
+                            tenant=tenant,
+                            run=preview,
+                            expected_version=preview.version,
+                            selected_mode="optimized",
+                            actor_membership_id=actor_membership_id,
+                            actor_name=actor_name,
+                            correlation_id=correlation_id,
+                        )
+                except ValueError as exc:
+                    if not str(exc).startswith("CONFLICT:"):
+                        raise
+                    preview.status = "stale"
 
     record_audit(
         db,

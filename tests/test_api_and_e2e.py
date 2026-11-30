@@ -146,15 +146,31 @@ def test_routing_commit_conflict_and_idempotent_single_owner(api_client):
 
     # Closing one deal releases rep capacity cleanly
     opp_detail = api_client.get("/v1/opportunities/opp-batch-2", headers=mgr_hdr).json()
+    unsupported_close = api_client.post(
+        "/v1/opportunities/opp-batch-2/transition",
+        json={"target_stage": "won", "expected_version": opp_detail["version"]},
+        headers=mgr_hdr,
+    )
+    assert unsupported_close.status_code == 422
+    assert unsupported_close.json()["detail"]["code"] == "closure_evidence_required"
     close_res = api_client.post(
         "/v1/opportunities/opp-batch-2/transition",
-        json={"target_stage": "won", "expected_version": opp_detail["version"], "close_reason": "PO signed"},
+        json={
+            "target_stage": "won", "expected_version": opp_detail["version"],
+            "closure_evidence": {"kind": "purchase_order", "reference": "PO-TEST-0001"},
+        },
         headers=mgr_hdr,
     )
     assert close_res.status_code == 200
+    closed = api_client.get("/v1/opportunities/opp-batch-2", headers=mgr_hdr).json()
+    assert closed["closure_evidence"]["reference"] == "PO-TEST-0001"
+    assert closed["prediction"] is None
+    assert closed["followup_due_at"] is None
     team = api_client.get("/v1/team", headers=mgr_hdr).json()["reps"]
     ananya = next(r for r in team if r["membership_id"] == REP_ANANYA_ID)
     assert ananya["free_slots"] >= 1
+    analytics = api_client.get("/v1/analytics/overview", headers=mgr_hdr).json()
+    assert any(row["rep_membership_id"] == REP_ANANYA_ID and row["won_count"] >= 1 for row in analytics["rep_workloads"])
 
 
 def test_sla_clock_escalation_control_and_zero_duplicate_alerts(api_client):
@@ -169,7 +185,7 @@ def test_sla_clock_escalation_control_and_zero_duplicate_alerts(api_client):
             "kind": "call",
             "is_completed_interaction": True,
             "note": "Spoke with Dr. Kavita Rao; scheduled instrument demo next week.",
-            "next_due_at": "2026-12-05T09:00:00+00:00",
+            "next_followup_days": 5,
         },
         headers=karthik_hdr,
     )

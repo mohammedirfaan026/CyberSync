@@ -54,6 +54,7 @@ interface Props {
   activeTab: NavDestination;
   onTabChange: (tab: NavDestination) => void;
   onSwitchProfile: (membershipId: string) => void;
+  onSignOut?: () => void;
   notifications: NotificationItem[];
   unreadCount: number;
   onMarkRead: (notif: NotificationItem) => void;
@@ -70,6 +71,7 @@ export function AppShell({
   activeTab,
   onTabChange,
   onSwitchProfile,
+  onSignOut,
   notifications,
   unreadCount,
   onMarkRead,
@@ -196,6 +198,10 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-2">
+              {onSignOut && (
+                <button type="button" onClick={onSignOut} className="min-h-10 rounded-lg border border-[#CBD5E1] px-3 text-xs font-medium">Sign out</button>
+              )}
+              {profiles.length > 0 && <>
               <label className="sr-only" htmlFor="role-switcher">
                 Switch team role or account
               </label>
@@ -211,6 +217,7 @@ export function AppShell({
                   </option>
                 ))}
               </select>
+              </>}
 
               <button
                 type="button"

@@ -29,6 +29,8 @@ export async function apiFetch<T>(
   const headers: Record<string, string> = {};
   if (options.token) {
     headers["Authorization"] = `Bearer ${options.token}`;
+    const tenantId = process.env.NEXT_PUBLIC_WORKSPACE_ID;
+    if (tenantId) headers["X-Tenant-Id"] = tenantId;
   }
   let fetchBody: BodyInit | undefined;
   if (options.body !== undefined) {

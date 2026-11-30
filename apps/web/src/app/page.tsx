@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, ApiClientError } from "@/lib/api";
+import { hostedIdentity, hostedIdentityEnabled } from "@/lib/identity";
 import { DemoProfile, NotificationItem, UserSession } from "@/lib/types";
 import { AppShell, NavDestination } from "@/components/AppShell";
 import { HomeTodayView } from "@/components/HomeTodayView";
@@ -28,6 +29,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   const loginAs = useCallback(async (membershipId: string) => {
     const loginRes = await apiFetch<{ access_token: string; user: UserSession }>("/v1/auth/login", {
@@ -72,6 +74,10 @@ export default function HomePage() {
     async function init() {
       setLoading(true);
       setError(null);
+      if (hostedIdentityEnabled) {
+        setLoading(false);
+        return;
+      }
       try {
         const profRes = await apiFetch<{ profiles: DemoProfile[] }>("/v1/auth/demo-profiles");
         setProfiles(profRes.profiles);
@@ -97,6 +103,53 @@ export default function HomePage() {
     }
     init();
   }, [loginAs, refreshNotifications]);
+
+  useEffect(() => {
+    if (!hostedIdentity) return;
+    const { data: { subscription } } = hostedIdentity.auth.onAuthStateChange((event, session) => {
+      if (event === "TOKEN_REFRESHED") setToken(session?.access_token ?? null);
+      if (event === "SIGNED_OUT") {
+        setToken(null);
+        setUser(null);
+        setNotifications([]);
+        setUnreadCount(0);
+        setSelectedOppId(null);
+        setSelectedLeadId(null);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleSignIn = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!hostedIdentity) return;
+    const form = new FormData(event.currentTarget);
+    setSigningIn(true);
+    setError(null);
+    try {
+      const { data, error: providerError } = await hostedIdentity.auth.signInWithPassword({
+        email: String(form.get("email") ?? ""),
+        password: String(form.get("password") ?? ""),
+      });
+      if (providerError || !data.session) throw new Error("Could not sign in. Check your credentials and try again.");
+      const accessToken = data.session.access_token;
+      const profile = await apiFetch<UserSession>("/v1/auth/me", { token: accessToken });
+      setUser(profile);
+      setToken(accessToken);
+      setActiveTab(profile.role === "leadership" ? "insights" : "today");
+      await refreshNotifications(accessToken);
+    } catch (err) {
+      await hostedIdentity.auth.signOut({ scope: "local" });
+      setError(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    const result = await hostedIdentity?.auth.signOut({ scope: "local" });
+    if (result?.error) setError("Could not sign out of the identity provider. Try again.");
+  };
 
   const handleSwitchProfile = async (membershipId: string) => {
     setError(null);
@@ -209,6 +262,22 @@ export default function HomePage() {
     );
   }
 
+  if (hostedIdentityEnabled && (!user || !token)) {
+    return (
+      <main className="mx-auto max-w-md space-y-5 px-6 py-16">
+        <h1 className="text-2xl font-bold">Sign in to PharmaLead</h1>
+        {error && <p role="alert" className="text-red-800">{error}</p>}
+        {hostedIdentity ? (
+          <form onSubmit={handleSignIn} className="space-y-4">
+            <label className="block">Work email<input className="block w-full rounded border p-2" name="email" type="email" autoComplete="username" required /></label>
+            <label className="block">Password<input className="block w-full rounded border p-2" name="password" type="password" autoComplete="current-password" required /></label>
+            <Button type="submit" disabled={signingIn}>{signingIn ? "Signing in…" : "Sign in"}</Button>
+          </form>
+        ) : <p>Workspace identity configuration is missing.</p>}
+      </main>
+    );
+  }
+
   if (error && !user) {
     return (
       <div className="min-h-screen bg-[#FAF9F6] p-6 sm:p-10">
@@ -239,6 +308,7 @@ export default function HomePage() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       onSwitchProfile={handleSwitchProfile}
+      onSignOut={hostedIdentityEnabled ? handleSignOut : undefined}
       notifications={notifications}
       unreadCount={unreadCount}
       onMarkRead={handleMarkRead}

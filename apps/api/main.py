@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, Query, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from apps.api.auth import (
@@ -21,7 +22,7 @@ from apps.api.auth import (
     require_roles,
 )
 from apps.api.config import load_settings
-from apps.api.db import get_db, init_db, session_scope
+from apps.api.db import begin_sqlite_write, get_db, init_db, session_scope, set_tenant_rls_context, verify_production_database
 from apps.api.domain.analytics import compute_analytics_overview
 from apps.api.domain.assistant import generate_grounded_recommendation
 from apps.api.domain.audit import get_tenant_now, record_audit
@@ -52,17 +53,19 @@ from apps.api.models import (
     RoutingRun,
     Tenant,
 )
-from apps.api.seed import seed_database
+from apps.api.seed import TENANT_DEMO_ID, reset_seeded_demo_tenant, seed_database
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
     settings = load_settings()
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
     if settings.demo_mode:
+        init_db()
         with session_scope() as db:
             seed_database(db)
+    else:
+        verify_production_database()
     yield
 
 
@@ -76,7 +79,7 @@ app = FastAPI(
 settings = load_settings()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.app_origin, "http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[settings.app_origin] + (["http://localhost:3000", "http://127.0.0.1:3000"] if settings.demo_mode else []),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -169,9 +172,15 @@ class RoutingCommitRequest(BaseModel):
 class ActivityCreateRequest(BaseModel):
     kind: str  # call | meeting | email | note | task
     is_completed_interaction: bool = False
-    occurred_at: datetime | None = None
-    note: str = Field(min_length=2, max_length=2000)
-    next_due_at: datetime | None = None
+    occurred_at: AwareDatetime | None = None
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
+    next_due_at: AwareDatetime | None = None
+    next_followup_days: int | None = Field(default=None, ge=1, le=90)
+
+
+class ClosureEvidenceRequest(BaseModel):
+    kind: Literal["purchase_order", "accepted_agreement", "order_confirmation", "authorized_attestation"]
+    reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=240)]
 
 
 class OpportunityTransitionRequest(BaseModel):
@@ -179,6 +188,7 @@ class OpportunityTransitionRequest(BaseModel):
     expected_version: int = Field(ge=1)
     close_reason: str | None = None
     reopen_reason: str | None = None
+    closure_evidence: ClosureEvidenceRequest | None = None
 
 
 class AssistantQueryRequest(BaseModel):
@@ -188,6 +198,12 @@ class AssistantQueryRequest(BaseModel):
 
 class RecommendationDecisionRequest(BaseModel):
     expected_version: int = Field(ge=1)
+
+
+class ConsentDecisionRequest(BaseModel):
+    channel: Literal["email", "phone"]
+    granted: bool
+    evidence_reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=240)]
 
 
 class NotificationPatchRequest(BaseModel):
@@ -292,7 +308,7 @@ def _serialize_opportunity(db: Session, opp: Opportunity) -> dict[str, Any]:
         "followup_due_at": opp.followup_due_at.isoformat() if opp.followup_due_at else None,
         "due_version": opp.due_version,
         "sla_status": opp.sla_status,
-        "prediction": opp.prediction_json,
+        "prediction": opp.prediction_json if opp.stage not in {"won", "lost"} else None,
         "owner": {
             "assignment_id": active_asgn.id,
             "rep_membership_id": owner.id,
@@ -316,6 +332,15 @@ def health_check():
     return {"status": "ok", "service": "pharmalead-api"}
 
 
+@app.get("/ready")
+def readiness_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise api_error(503, "database_unavailable", "The database is currently unavailable.") from exc
+    return {"status": "ready"}
+
+
 @app.get("/v1/auth/demo-profiles")
 def list_demo_profiles(db: Session = Depends(get_db)):
     cfg = load_settings()
@@ -325,7 +350,7 @@ def list_demo_profiles(db: Session = Depends(get_db)):
         db.execute(
             select(Membership, Tenant)
             .join(Tenant, Membership.tenant_id == Tenant.id)
-            .where(Tenant.is_demo.is_(True))
+            .where(Tenant.is_demo.is_(True), Tenant.id == TENANT_DEMO_ID)
             .order_by(Membership.role.asc(), Membership.full_name.asc())
         )
         .all()
@@ -351,7 +376,9 @@ def list_demo_profiles(db: Session = Depends(get_db)):
 
 @app.post("/v1/auth/login")
 def login(req: DemoLoginRequest, db: Session = Depends(get_db)):
-    stmt = select(Membership)
+    if not load_settings().demo_mode:
+        raise api_error(status.HTTP_404_NOT_FOUND, "demo_disabled", "Use the configured identity provider to sign in.")
+    stmt = select(Membership).join(Tenant, Membership.tenant_id == Tenant.id).where(Tenant.is_demo.is_(True))
     if req.membership_id:
         stmt = stmt.where(Membership.id == req.membership_id)
     elif req.email:
@@ -359,9 +386,10 @@ def login(req: DemoLoginRequest, db: Session = Depends(get_db)):
     else:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "missing_credentials", "Provide membership_id or email.")
 
-    member = db.execute(stmt).scalar_one_or_none()
-    if member is None:
+    members = db.scalars(stmt.limit(2)).all()
+    if len(members) != 1:
         raise api_error(status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Account not found.")
+    member = members[0]
     tenant = db.execute(select(Tenant).where(Tenant.id == member.tenant_id)).scalar_one()
     token = create_access_token(member)
     return {
@@ -410,6 +438,7 @@ def submit_public_form(form_key: str, req: PublicInquiryRequest, db: Session = D
         # Neutral error without leaking tenant details
         raise api_error(status.HTTP_404_NOT_FOUND, "form_not_found", "This inquiry form link is not active.")
 
+    set_tenant_rls_context(db, key_row.tenant_id)
     tenant = db.execute(select(Tenant).where(Tenant.id == key_row.tenant_id)).scalar_one()
     corr_id = str(uuid.uuid4())
     lead, _outcome = create_lead_with_evidence(
@@ -506,15 +535,20 @@ async def upload_lead_evidence(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"rep", "operations", "manager", "admin"}, "upload registration documents")
-    raw_bytes = await file.read()
+    byte_limit = 5 * 1024 * 1024
+    raw_bytes = await file.read(byte_limit + 1)
     if len(raw_bytes) == 0:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "empty_file", "Uploaded file is empty.")
-    if len(raw_bytes) > 5 * 1024 * 1024:
+    if len(raw_bytes) > byte_limit:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "file_too_large", "File exceeds 5 MB limit.")
 
-    allowed_mimes = {"text/plain", "application/pdf", "text/csv", "application/octet-stream"}
-    mime = file.content_type or "text/plain"
-    if mime not in allowed_mimes and not (file.filename or "").lower().endswith((".txt", ".pdf", ".csv")):
+    filename = file.filename or "upload.txt"
+    lower_name = filename.lower()
+    if lower_name.endswith(".pdf") and raw_bytes.startswith(b"%PDF-"):
+        mime = "application/pdf"
+    elif lower_name.endswith((".txt", ".csv")) and b"\x00" not in raw_bytes and not raw_bytes.startswith(b"%PDF-"):
+        mime = "text/plain"
+    else:
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "unsupported_file_type",
@@ -522,7 +556,7 @@ async def upload_lead_evidence(
         )
 
     cfg = load_settings()
-    object_ref, checksum = save_private_upload(cfg.storage_dir, actor.tenant_id, file.filename or "upload.txt", raw_bytes)
+    object_ref, checksum = save_private_upload(cfg.storage_dir, actor.tenant_id, filename, raw_bytes)
 
     now = get_tenant_now(actor.tenant)
     lead = Lead(
@@ -586,8 +620,15 @@ async def upload_lead_evidence(
 
 @app.get("/v1/jobs/{job_id}")
 def get_job_status(job_id: str, actor: ActorContext = Depends(get_current_actor), db: Session = Depends(get_db)):
+    require_roles(actor, {"rep", "operations", "manager", "admin"}, "view job results")
     job = db.execute(select(Job).where(Job.id == job_id, Job.tenant_id == actor.tenant_id)).scalar_one_or_none()
     if job is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "job_not_found", "Job was not found.")
+    if actor.role == "rep" and not db.scalar(select(Lead.id).where(
+        Lead.tenant_id == actor.tenant_id,
+        Lead.id == (job.input_refs_json or {}).get("lead_id"),
+        Lead.created_by_membership_id == actor.membership_id,
+    )):
         raise api_error(status.HTTP_404_NOT_FOUND, "job_not_found", "Job was not found.")
     return {
         "job_id": job.id,
@@ -625,6 +666,7 @@ def list_leads(
         ).where(
             Assignment.tenant_id == actor.tenant_id,
             Assignment.rep_membership_id == actor.membership_id,
+            Assignment.ended_at.is_(None),
         )
         stmt = stmt.where(
             (Lead.created_by_membership_id == actor.membership_id) | (Lead.id.in_(assigned_lead_ids))
@@ -660,8 +702,10 @@ def get_lead_detail(lead_id: str, actor: ActorContext = Depends(get_current_acto
         if opp:
             asgn = db.execute(
                 select(Assignment).where(
+                    Assignment.tenant_id == actor.tenant_id,
                     Assignment.opportunity_id == opp.id,
                     Assignment.rep_membership_id == actor.membership_id,
+                    Assignment.ended_at.is_(None),
                 )
             ).scalar_one_or_none()
             assigned_to_me = asgn is not None
@@ -677,7 +721,9 @@ def get_lead_detail(lead_id: str, actor: ActorContext = Depends(get_current_acto
         .scalars()
         .all()
     )
-    matches = find_candidate_matches(db, tenant_id=actor.tenant_id, lead=lead)
+    matches = find_candidate_matches(db, tenant_id=actor.tenant_id, lead=lead) if actor.role != "rep" else {
+        "organization_candidates": [], "duplicate_lead_candidates": [], "existing_open_opportunities": [],
+    }
 
     # Check if an uploaded text file exists so UI can display side-by-side raw text
     raw_source_preview = None
@@ -722,13 +768,22 @@ def resolve_lead(
     actor: ActorContext = Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
-    lead = db.execute(select(Lead).where(Lead.id == lead_id, Lead.tenant_id == actor.tenant_id)).scalar_one_or_none()
+    begin_sqlite_write(db)
+    lead_ids = [lead_id]
+    if req.duplicate_action == "link_duplicate" and req.canonical_lead_id:
+        lead_ids.append(req.canonical_lead_id)
+    locked = db.scalars(
+        select(Lead).where(Lead.id.in_(lead_ids), Lead.tenant_id == actor.tenant_id).order_by(Lead.id).with_for_update()
+    ).all()
+    lead = next((item for item in locked if item.id == lead_id), None)
     if lead is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "lead_not_found", "Lead record not found.")
 
     if actor.role == "rep":
         if lead.created_by_membership_id != actor.membership_id or lead.status not in {"received", "review", "ready"}:
             raise api_error(status.HTTP_403_FORBIDDEN, "forbidden_resolve", "Reps may only update their own pending intake.")
+        if req.duplicate_action == "link_duplicate" or req.organization_id:
+            raise api_error(status.HTTP_403_FORBIDDEN, "forbidden_link", "Commercial operations must resolve cross-record identity links.")
     else:
         require_roles(actor, {"operations", "manager", "admin"}, "resolve lead identity and fields")
 
@@ -768,7 +823,10 @@ def qualify_lead(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"operations", "manager", "admin"}, "qualify leads")
-    lead = db.execute(select(Lead).where(Lead.id == lead_id, Lead.tenant_id == actor.tenant_id)).scalar_one_or_none()
+    begin_sqlite_write(db)
+    lead = db.execute(
+        select(Lead).where(Lead.id == lead_id, Lead.tenant_id == actor.tenant_id).with_for_update()
+    ).scalar_one_or_none()
     if lead is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "lead_not_found", "Lead record not found.")
 
@@ -804,12 +862,11 @@ def list_team_capacity(actor: ActorContext = Depends(get_current_actor), db: Ses
     reps = db.execute(
         select(Membership).where(Membership.tenant_id == actor.tenant_id, Membership.role == "rep")
     ).scalars().all()
-    active_asgns = db.execute(
-        select(Assignment).where(Assignment.tenant_id == actor.tenant_id, Assignment.ended_at.is_(None))
-    ).scalars().all()
-    counts: dict[str, int] = {}
-    for a in active_asgns:
-        counts[a.rep_membership_id] = counts.get(a.rep_membership_id, 0) + 1
+    counts = dict(db.execute(
+        select(Assignment.rep_membership_id, func.count(Assignment.id))
+        .where(Assignment.tenant_id == actor.tenant_id, Assignment.ended_at.is_(None))
+        .group_by(Assignment.rep_membership_id)
+    ).all())
     return {
         "reps": [
             {
@@ -1031,6 +1088,10 @@ def get_opportunity_detail(
         ]
 
     data = _serialize_opportunity(db, opp)
+    if opp.stage == "won":
+        closure = next((a for a in activities if (a.metadata_json or {}).get("target_stage") == "won"), None)
+        if closure is not None:
+            data["closure_evidence"] = closure.metadata_json.get("evidence")
     data["timeline"] = [
         {
             "id": a.id,
@@ -1081,8 +1142,9 @@ def log_opportunity_activity(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"rep", "manager", "admin"}, "log deal interactions")
+    begin_sqlite_write(db)
     opp = db.execute(
-        select(Opportunity).where(Opportunity.id == opportunity_id, Opportunity.tenant_id == actor.tenant_id)
+        select(Opportunity).where(Opportunity.id == opportunity_id, Opportunity.tenant_id == actor.tenant_id).with_for_update()
     ).scalar_one_or_none()
     if opp is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "opportunity_not_found", "Opportunity not found.")
@@ -1099,9 +1161,25 @@ def log_opportunity_activity(
 
     if req.kind not in {"call", "meeting", "email", "note", "task"}:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_activity_kind", "Invalid activity type.")
+    if opp.stage in {"won", "lost"}:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "opportunity_closed", "Reopen the deal before logging activity.")
+    if req.is_completed_interaction and req.kind not in {"call", "meeting", "email"}:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_interaction", "Only a call, meeting or email can be a completed customer interaction.")
 
     now = get_tenant_now(actor.tenant)
-    occurred = req.occurred_at or now
+    occurred = (req.occurred_at or now).astimezone(timezone.utc)
+    opened = opp.opened_at if opp.opened_at.tzinfo else opp.opened_at.replace(tzinfo=timezone.utc)
+    if occurred < opened or occurred > now:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_activity_time", "Activity time must be between deal opening and the current business time.")
+    if req.next_due_at is not None and req.next_due_at <= now:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_due_time", "The new follow-up must be in the future.")
+    requested_due_at = req.next_due_at
+    if requested_due_at is None and req.next_followup_days is not None:
+        requested_due_at = now + timedelta(days=req.next_followup_days)
+    last_engaged = opp.last_engaged_at
+    if last_engaged is not None and last_engaged.tzinfo is None:
+        last_engaged = last_engaged.replace(tzinfo=timezone.utc)
+    advances_engagement = req.is_completed_interaction and (last_engaged is None or occurred > last_engaged)
     act = Activity(
         tenant_id=actor.tenant_id,
         opportunity_id=opp.id,
@@ -1110,21 +1188,20 @@ def log_opportunity_activity(
         is_completed_interaction=req.is_completed_interaction,
         occurred_at=occurred,
         note=req.note,
-        next_due_at=req.next_due_at,
+        next_due_at=requested_due_at,
     )
     db.add(act)
 
     # ONLY completed customer interactions reset the SLA timer & bump due_version!
-    if req.is_completed_interaction:
+    if advances_engagement:
         opp.last_engaged_at = occurred
         opp.due_version += 1
         opp.sla_status = "on_track"
-        if req.next_due_at:
-            opp.followup_due_at = req.next_due_at
+        if requested_due_at:
+            opp.followup_due_at = requested_due_at
         else:
-            opp.followup_due_at = occurred + timedelta(days=2)
-    elif req.next_due_at:
-        opp.followup_due_at = req.next_due_at
+            due_hours = float(actor.tenant.policy_json.get("routing", {}).get("sla_due_hours", 48))
+            opp.followup_due_at = occurred + timedelta(hours=due_hours)
 
     opp.version += 1
     opp.updated_at = now
@@ -1167,8 +1244,9 @@ def transition_opportunity_stage(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"rep", "manager", "admin"}, "advance opportunity stage")
+    begin_sqlite_write(db)
     opp = db.execute(
-        select(Opportunity).where(Opportunity.id == opportunity_id, Opportunity.tenant_id == actor.tenant_id)
+        select(Opportunity).where(Opportunity.id == opportunity_id, Opportunity.tenant_id == actor.tenant_id).with_for_update()
     ).scalar_one_or_none()
     if opp is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "opportunity_not_found", "Opportunity not found.")
@@ -1202,12 +1280,25 @@ def transition_opportunity_stage(
         opp.closed_at = None
         opp.close_reason = None
         opp.sla_status = "on_track"
+        opp.followup_due_at = None
+        opp.due_version += 1
 
+    closure_metadata: dict[str, Any] = {}
     if target in {"won", "lost"}:
+        if target == "won" and req.closure_evidence is None:
+            raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "closure_evidence_required", "Provide a purchase order, accepted agreement, order confirmation or authorized attestation.")
         if target == "lost" and not (req.close_reason and req.close_reason.strip()):
             raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "close_reason_required", "Please enter a brief reason when marking a deal lost.")
         opp.closed_at = now
-        opp.close_reason = req.close_reason or "Agreement closed."
+        opp.followup_due_at = None
+        opp.due_version += 1
+        if req.closure_evidence is not None and target == "won":
+            closure_metadata["evidence"] = {
+                "kind": req.closure_evidence.kind,
+                "reference": req.closure_evidence.reference.strip(),
+            }
+        closure_metadata["representative_at_closure"] = active_asgn.rep_membership_id if active_asgn else None
+        opp.close_reason = req.close_reason or "Business outcome confirmed."
         opp.sla_status = "closed"
         if active_asgn is not None:
             active_asgn.ended_at = now
@@ -1226,6 +1317,7 @@ def transition_opportunity_stage(
             is_completed_interaction=False,
             occurred_at=now,
             note=f"Stage changed: {prev_stage} -> {target}." + (f" Note: {req.close_reason or req.reopen_reason}" if (req.close_reason or req.reopen_reason) else ""),
+            metadata_json={"from_stage": prev_stage, "target_stage": target, **closure_metadata},
         )
     )
     record_audit(
@@ -1237,7 +1329,7 @@ def transition_opportunity_stage(
         entity_type="opportunity",
         entity_id=opp.id,
         revision=opp.version,
-        change={"from": prev_stage, "to": target, "close_reason": opp.close_reason},
+        change={"from": prev_stage, "to": target, "closure_evidence_type": closure_metadata.get("evidence", {}).get("kind"), "representative_at_closure": closure_metadata.get("representative_at_closure")},
         correlation_id=actor.correlation_id,
     )
     db.commit()
@@ -1316,21 +1408,31 @@ def accept_recommendation(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"rep", "manager", "admin"}, "accept a suggested next step")
+    begin_sqlite_write(db)
     rec = db.execute(
-        select(Recommendation).where(Recommendation.id == rec_id, Recommendation.tenant_id == actor.tenant_id)
+        select(Recommendation).where(Recommendation.id == rec_id, Recommendation.tenant_id == actor.tenant_id).with_for_update()
     ).scalar_one_or_none()
     if rec is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "recommendation_not_found", "Recommendation not found.")
-    if rec.version != req.expected_version:
+    opp = db.execute(
+        select(Opportunity).where(Opportunity.id == rec.opportunity_id, Opportunity.tenant_id == actor.tenant_id).with_for_update()
+    ).scalar_one()
+    if actor.role == "rep":
+        owner = db.scalar(select(Assignment.rep_membership_id).where(
+            Assignment.tenant_id == actor.tenant_id,
+            Assignment.opportunity_id == opp.id,
+            Assignment.ended_at.is_(None),
+        ))
+        if owner != actor.membership_id:
+            raise api_error(status.HTTP_403_FORBIDDEN, "forbidden_opportunity", "Only the assigned rep can accept this task.")
+    if rec.version != req.expected_version or rec.status != "generated":
         raise api_error(status.HTTP_409_CONFLICT, "stale_version", "Recommendation was already updated.")
-
-    opp = db.execute(select(Opportunity).where(Opportunity.id == rec.opportunity_id)).scalar_one()
     if opp.stage in {"won", "lost"}:
         raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "opportunity_closed", "Cannot accept tasks on a closed deal.")
 
     # Re-check live contact consent at acceptance time!
     contact = (
-        db.execute(select(Contact).where(Contact.id == opp.contact_id)).scalar_one_or_none()
+        db.execute(select(Contact).where(Contact.id == opp.contact_id, Contact.tenant_id == actor.tenant_id).with_for_update()).scalar_one_or_none()
         if opp.contact_id
         else None
     )
@@ -1361,8 +1463,56 @@ def accept_recommendation(
     rec.accepted_task_id = task.id
     rec.version += 1
     rec.updated_at = now
+    record_audit(
+        db, tenant_id=actor.tenant_id, actor_membership_id=actor.membership_id,
+        actor_name=actor.membership.full_name, action="recommendation_accepted",
+        entity_type="recommendation", entity_id=rec.id, revision=rec.version,
+        change={"task_id": task.id}, correlation_id=actor.correlation_id,
+    )
     db.commit()
     return {"recommendation_id": rec.id, "task_id": task.id, "status": rec.status, "actor": actor.membership.full_name}
+
+
+@app.post("/v1/contacts/{contact_id}/consent")
+def update_contact_consent(
+    contact_id: str,
+    req: ConsentDecisionRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    require_roles(actor, {"rep", "operations", "manager", "admin"}, "record a consent decision")
+    begin_sqlite_write(db)
+    contact = db.scalar(select(Contact).where(Contact.id == contact_id, Contact.tenant_id == actor.tenant_id).with_for_update())
+    if contact is None:
+        raise api_error(404, "contact_not_found", "Contact not found.")
+    if actor.role == "rep":
+        assigned_case = db.scalar(select(Assignment.id).join(
+            Opportunity, (Opportunity.id == Assignment.opportunity_id) & (Opportunity.tenant_id == Assignment.tenant_id)
+        ).where(
+            Opportunity.contact_id == contact.id, Assignment.tenant_id == actor.tenant_id,
+            Assignment.rep_membership_id == actor.membership_id, Assignment.ended_at.is_(None),
+        ).limit(1))
+        if assigned_case is None:
+            raise api_error(404, "contact_not_found", "Contact not found.")
+
+    now = get_tenant_now(actor.tenant)
+    previous = contact.consent_json or {}
+    provenance = dict(previous.get("channel_evidence") or {})
+    provenance[req.channel] = {
+        "recorded_at": now.isoformat(), "recorded_by": actor.membership_id, "reference": req.evidence_reference,
+    }
+    contact.consent_json = {**previous, req.channel: req.granted, "channel_evidence": provenance}
+    event = record_audit(
+        db, tenant_id=actor.tenant_id, actor_membership_id=actor.membership_id, actor_name=actor.membership.full_name,
+        action="contact_consent_changed", entity_type="contact", entity_id=contact.id, revision=None,
+        change={
+            "channel": req.channel, "from": previous.get(req.channel), "to": req.granted,
+            "evidence_reference": req.evidence_reference, "effective_at": now.isoformat(),
+        },
+        correlation_id=actor.correlation_id,
+    )
+    db.commit()
+    return {"contact_id": contact.id, "channel": req.channel, "granted": req.granted, "audit_id": event.id}
 
 
 # ---------------------------------------------------------------------------
@@ -1543,6 +1693,8 @@ def advance_demo_clock(
         raise api_error(status.HTTP_403_FORBIDDEN, "clock_disabled", "Time simulation is only available in a demo workspace.")
     require_roles(actor, {"admin"}, "advance the demo time simulator")
 
+    begin_sqlite_write(db)
+    db.refresh(actor.tenant)
     actor.tenant.demo_clock_offset_hours = float(actor.tenant.demo_clock_offset_hours) + float(req.advance_hours)
     new_now = get_tenant_now(actor.tenant)
     sweep_res = run_sla_sweep(db, tenant=actor.tenant, correlation_id=actor.correlation_id, now_override=new_now)
@@ -1573,6 +1725,7 @@ def manual_sla_sweep(
     db: Session = Depends(get_db),
 ):
     require_roles(actor, {"admin", "manager", "operations"}, "run follow-up check")
+    begin_sqlite_write(db)
     res = run_sla_sweep(db, tenant=actor.tenant, correlation_id=actor.correlation_id)
     db.commit()
     return res
@@ -1584,17 +1737,11 @@ def reset_demo_workspace(
     db: Session = Depends(get_db),
 ):
     cfg = load_settings()
-    if not cfg.demo_mode or not actor.tenant.is_demo:
+    if not cfg.demo_mode or not actor.tenant.is_demo or actor.tenant_id != TENANT_DEMO_ID:
         raise api_error(status.HTTP_403_FORBIDDEN, "demo_disabled", "Reset is only available in demo mode.")
     require_roles(actor, {"admin", "manager"}, "reset the demo workspace")
 
-    from apps.api.db import get_engine
-    from apps.api.models import Base
-
-    db.close()
-    engine = get_engine()
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    with session_scope() as fresh_db:
-        seed_database(fresh_db)
+    begin_sqlite_write(db)
+    reset_seeded_demo_tenant(db)
+    db.commit()
     return {"reset": True, "message": "Demo workspace restored to its starting state."}
