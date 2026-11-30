@@ -18,6 +18,10 @@ interface Props {
   onNavigate: (tab: NavDestination) => void;
 }
 
+export function findMissingRequeuedIds(requeuedIds: string[], openUnassignedIds: Set<string>): string[] {
+  return requeuedIds.filter((id) => !openUnassignedIds.has(id));
+}
+
 function buildPlainComparisonReason(optimized: RoutingPlanResult, greedy: RoutingPlanResult): string {
   const assignedDiff = optimized.metrics.assigned_count - greedy.metrics.assigned_count;
   if (assignedDiff > 0) {
@@ -116,7 +120,7 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       if (nextAvailability === "unavailable" && res.requeued_count > 0) {
         const oppsAfter = await apiFetch<{ items: OpportunityItem[] }>("/v1/opportunities?unassigned_only=true", { token });
         const openUnassignedIds = new Set(oppsAfter.items.map((o) => o.id));
-        const missingIds = res.requeued_opportunity_ids.filter((id) => !openUnassignedIds.has(id));
+        const missingIds = findMissingRequeuedIds(res.requeued_opportunity_ids, openUnassignedIds);
         if (missingIds.length > 0) {
           setError(
             `Reconciliation warning: ${missingIds.length} re-queued ${missingIds.length === 1 ? "opportunity is" : "opportunities are"} no longer open or unassigned (${missingIds.join(", ")}). Refresh the queue before previewing.`
