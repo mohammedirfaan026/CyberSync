@@ -37,7 +37,7 @@ from apps.api.domain.intake import (
     qualify_lead_command,
     resolve_lead_command,
 )
-from apps.api.domain.routing import commit_routing_run, create_routing_preview
+from apps.api.domain.routing import commit_routing_run, create_routing_preview, update_rep_availability
 from apps.api.domain.scoring import KNOWN_PRODUCTS
 from apps.api.domain.sla import run_sla_sweep
 from apps.api.models import (
@@ -171,6 +171,12 @@ class LeadQualifyRequest(BaseModel):
 class RoutingPreviewRequest(BaseModel):
     opportunity_ids: list[str] = Field(min_length=1, max_length=50)
     mode: str = "compare"
+    allow_adjacent_territory: bool = False
+
+
+class RepAvailabilityRequest(BaseModel):
+    availability: str = Field(pattern="^(available|unavailable)$")
+    requeue_open_deals: bool = True
 
 
 class RoutingCommitRequest(BaseModel):
@@ -298,6 +304,33 @@ def _serialize_opportunity(db: Session, opp: Opportunity) -> dict[str, Any]:
         if active_asgn
         else None
     )
+    reassignment_reason = None
+    previous_owner = None
+    if active_asgn is None and opp.stage not in {"won", "lost"}:
+        last_ended = (
+            db.execute(
+                select(Assignment)
+                .where(
+                    Assignment.tenant_id == opp.tenant_id,
+                    Assignment.opportunity_id == opp.id,
+                    Assignment.ended_at.is_not(None),
+                )
+                .order_by(Assignment.ended_at.desc())
+            )
+            .scalars()
+            .first()
+        )
+        if last_ended and (last_ended.score_breakdown_json or {}).get("end_reason") == "reassigned_on_leave":
+            prev_rep = db.execute(
+                select(Membership).where(Membership.id == last_ended.rep_membership_id)
+            ).scalar_one_or_none()
+            reassignment_reason = "reassigned_on_leave"
+            if prev_rep:
+                previous_owner = {
+                    "membership_id": prev_rep.id,
+                    "full_name": prev_rep.full_name,
+                    "ended_at": last_ended.ended_at.isoformat() if last_ended.ended_at else None,
+                }
     return {
         "id": opp.id,
         "originating_lead_id": opp.originating_lead_id,
@@ -335,6 +368,8 @@ def _serialize_opportunity(db: Session, opp: Opportunity) -> dict[str, Any]:
         }
         if active_asgn and owner
         else None,
+        "reassignment_reason": reassignment_reason,
+        "previous_owner": previous_owner,
         "version": opp.version,
     }
 
@@ -1047,6 +1082,34 @@ def list_organizations(actor: ActorContext = Depends(get_current_actor), db: Ses
     }
 
 
+@app.patch("/v1/team/{membership_id}/availability")
+def patch_rep_availability(
+    membership_id: str,
+    req: RepAvailabilityRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+):
+    require_roles(actor, {"operations", "manager", "admin"}, "update representative availability")
+    try:
+        res = update_rep_availability(
+            db,
+            tenant=actor.tenant,
+            actor_membership_id=actor.membership_id,
+            actor_name=actor.membership.full_name,
+            target_membership_id=membership_id,
+            availability=req.availability,
+            requeue_open_deals=req.requeue_open_deals,
+            correlation_id=actor.correlation_id,
+        )
+        db.commit()
+        return res
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith("NOT_FOUND:"):
+            raise api_error(status.HTTP_404_NOT_FOUND, "rep_not_found", msg.replace("NOT_FOUND:", "").strip())
+        raise api_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "availability_invalid", msg)
+
+
 @app.post("/v1/routing/previews")
 def routing_preview(
     req: RoutingPreviewRequest,
@@ -1062,6 +1125,7 @@ def routing_preview(
             actor_name=actor.membership.full_name,
             opportunity_ids=req.opportunity_ids,
             mode=req.mode,
+            allow_adjacent_territory=req.allow_adjacent_territory,
             correlation_id=actor.correlation_id,
         )
         db.commit()

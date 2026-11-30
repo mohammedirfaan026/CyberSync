@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, Sparkles, Users } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api";
 import { formatCurrency, TERRITORY_LABELS } from "@/lib/labels";
-import { OpportunityItem, RoutingPlanResult, RoutingPreviewResponse, TeamRep } from "@/lib/types";
+import { OpportunityItem, RepAvailabilityUpdateResponse, RoutingCommitResponse, RoutingPlanResult, RoutingPreviewResponse, TeamRep } from "@/lib/types";
 import { NavDestination } from "./AppShell";
 import { Button } from "./ui/Button";
 import { PageHeader } from "./ui/PageHeader";
@@ -45,6 +45,18 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [commitSuccess, setCommitSuccess] = useState<string | null>(null);
+  const [commitSummary, setCommitSummary] = useState<{
+    totalAssigned: number;
+    highPriorityAssigned: number;
+    reassignedFromLeave: number;
+    backupAssignments: number;
+    unassignedCount: number;
+    exceptions: Array<{ opportunity_id: string; reason: string }>;
+  } | null>(null);
+  const [allowAdjacentTerritory, setAllowAdjacentTerritory] = useState(false);
+  const [availabilityBusyId, setAvailabilityBusyId] = useState<string | null>(null);
+  const [pendingLeaveRep, setPendingLeaveRep] = useState<TeamRep | null>(null);
+  const [leaveNotice, setLeaveNotice] = useState<string | null>(null);
   const [changes, setChanges] = useState<Record<string, string>>({});
   const [decisionReason, setDecisionReason] = useState("");
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -77,16 +89,52 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
     loadData();
   }, [loadData]);
 
+  const handleAvailabilityUpdate = async (rep: TeamRep, nextAvailability: "available" | "unavailable") => {
+    setAvailabilityBusyId(rep.membership_id);
+    setError(null);
+    setLeaveNotice(null);
+    try {
+      const res = await apiFetch<RepAvailabilityUpdateResponse>(`/v1/team/${rep.membership_id}/availability`, {
+        method: "PATCH",
+        token,
+        body: {
+          availability: nextAvailability,
+          requeue_open_deals: nextAvailability === "unavailable",
+        },
+      });
+      setPendingLeaveRep(null);
+      setPreview(null);
+      if (nextAvailability === "unavailable") {
+        setLeaveNotice(
+          `${res.full_name} marked on leave. ${res.requeued_count} open ${res.requeued_count === 1 ? "opportunity" : "opportunities"} returned to the reassignment queue.`
+        );
+      } else {
+        setLeaveNotice(`${res.full_name} is now available for new assignments.`);
+      }
+      await loadData();
+      onCommitted();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not update representative availability.");
+    } finally {
+      setAvailabilityBusyId(null);
+    }
+  };
+
   const handlePreview = async () => {
     if (selectedIds.length === 0) return;
     setBusy(true);
     setError(null);
     setCommitSuccess(null);
+    setCommitSummary(null);
     try {
       const res = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
         method: "POST",
         token,
-        body: { opportunity_ids: selectedIds, mode: "compare" },
+        body: {
+          opportunity_ids: selectedIds,
+          mode: "compare",
+          allow_adjacent_territory: allowAdjacentTerritory,
+        },
       });
       setPreview(res);
       setSelectedMode("optimized");
@@ -105,10 +153,8 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch<{
-        committed_assignments: Array<{ rep_name: string; opportunity_id: string }>;
-        exceptions: Array<{ opportunity_id: string; reason: string }>;
-      }>(`/v1/routing/runs/${preview.run_id}/commit`, {
+      const preCommitOppMap = new Map(unassigned.map((o) => [o.id, o]));
+      const res = await apiFetch<RoutingCommitResponse>(`/v1/routing/runs/${preview.run_id}/commit`, {
         method: "POST",
         token,
         body: {
@@ -120,6 +166,22 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
           })) : undefined,
           override_reason: hasChanges ? decisionReason.trim() : undefined,
         },
+      });
+      const highPriorityAssigned = res.committed_assignments.filter((c) => {
+        const score = c.priority_score ?? preCommitOppMap.get(c.opportunity_id)?.priority_score ?? 0;
+        return score >= 70;
+      }).length;
+      const reassignedFromLeave = res.committed_assignments.filter(
+        (c) => preCommitOppMap.get(c.opportunity_id)?.reassignment_reason === "reassigned_on_leave"
+      ).length;
+      const backupAssignments = res.committed_assignments.filter((c) => Boolean(c.backup_coverage)).length;
+      setCommitSummary({
+        totalAssigned: res.committed_assignments.length,
+        highPriorityAssigned,
+        reassignedFromLeave,
+        backupAssignments,
+        unassignedCount: res.exceptions.length,
+        exceptions: res.exceptions,
       });
       setCommitSuccess(
         `Approved ${res.committed_assignments.length} ${res.committed_assignments.length === 1 ? "assignment" : "assignments"} and notified the assigned team members.` +
@@ -194,6 +256,7 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
   }
 
   const oppMap = new Map(unassigned.map((o) => [o.id, o]));
+  const requeuedOpps = unassigned.filter((o) => o.reassignment_reason === "reassigned_on_leave");
   const activePlan = preview ? (selectedMode === "optimized" ? preview.optimized : preview.greedy) : null;
 
   return (
@@ -210,10 +273,42 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       />
 
       {error && <ErrorState message={error} onRetry={handlePreview} />}
-      {commitSuccess && (
-        <div className="flex items-center gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-sm text-[#065F46]">
+      {leaveNotice && (
+        <div className="flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-3 text-sm text-[#3730A3]">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{commitSuccess}</span>
+          <span>{leaveNotice}</span>
+        </div>
+      )}
+      {commitSuccess && (
+        <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-sm text-[#065F46] space-y-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{commitSuccess}</span>
+          </div>
+          {commitSummary && (
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs sm:grid-cols-5">
+              <div className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                <div className="text-[#475569]">Assigned</div>
+                <div className="font-semibold text-[#0E1B2A]">{commitSummary.totalAssigned}</div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                <div className="text-[#475569]">High-priority</div>
+                <div className="font-semibold text-[#0E1B2A]">{commitSummary.highPriorityAssigned}</div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                <div className="text-[#475569]">From leave</div>
+                <div className="font-semibold text-[#0E1B2A]">{commitSummary.reassignedFromLeave}</div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                <div className="text-[#475569]">Adjacent backup</div>
+                <div className="font-semibold text-[#0E1B2A]">{commitSummary.backupAssignments}</div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-1.5">
+                <div className="text-[#475569]">Still unassigned</div>
+                <div className="font-semibold text-[#0E1B2A]">{commitSummary.unassignedCount}</div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -259,11 +354,101 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                         {rep.active_assignments}/{rep.capacity}
                       </span>
                     </div>
+                    {canDecide && (
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E4E7EC] pt-2.5">
+                        <span className="text-[11px] text-[#475569]">
+                          {unavailable ? "On leave" : "Available"}
+                        </span>
+                        {unavailable ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={availabilityBusyId === rep.membership_id}
+                            onClick={() => handleAvailabilityUpdate(rep, "available")}
+                          >
+                            Restore available
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={availabilityBusyId !== null}
+                            onClick={() => setPendingLeaveRep(rep)}
+                          >
+                            Mark on leave
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
+            {pendingLeaveRep && (
+              <div className="mt-4 flex flex-col gap-3 rounded-lg border border-[#F5D08A] bg-[#FEF6E7] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="text-xs text-[#92400E]">
+                  <span className="font-semibold">Confirm leave for {pendingLeaveRep.full_name}:</span>{" "}
+                  {pendingLeaveRep.active_assignments} active open{" "}
+                  {pendingLeaveRep.active_assignments === 1 ? "opportunity" : "opportunities"} will be ended and moved to{" "}
+                  <span className="font-semibold">Reassignment required</span>.
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={availabilityBusyId !== null}
+                    onClick={() => setPendingLeaveRep(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={availabilityBusyId === pendingLeaveRep.membership_id}
+                    onClick={() => handleAvailabilityUpdate(pendingLeaveRep, "unavailable")}
+                  >
+                    Confirm leave
+                  </Button>
+                </div>
+              </div>
+            )}
           </section>
+
+          {/* Reassignment Required Section */}
+          {requeuedOpps.length > 0 && (
+            <section className="rounded-xl border border-[#F5D08A] bg-[#FEF6E7]/60 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[#92400E]">
+                    Reassignment required ({requeuedOpps.length})
+                  </h2>
+                  <p className="text-xs text-[#92400E]/90">
+                    Open opportunities returned to the queue after their previous representative went on leave.
+                  </p>
+                </div>
+                <StatusChip label="Owner on leave" tone="warn" hideIcon />
+              </div>
+              <div className="space-y-2">
+                {requeuedOpps.map((opp) => (
+                  <div
+                    key={opp.id}
+                    className="flex flex-col gap-2 rounded-lg border border-[#F5D08A] bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-[#0E1B2A]">
+                        {opp.organization_name} {opp.department ? `· ${opp.department}` : ""}
+                      </div>
+                      <div className="text-xs text-[#475569]">
+                        Previous rep: {opp.previous_owner?.full_name || "Previous owner"} ·{" "}
+                        {TERRITORY_LABELS[opp.territory] || opp.territory} · Reason: Representative on leave
+                      </div>
+                    </div>
+                    <StatusChip label={`Priority ${opp.priority_score}`} tone={opp.priority_score >= 70 ? "teal" : "muted"} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Unassigned Inquiries Queue */}
           {unassigned.length === 0 ? (
@@ -284,15 +469,29 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                     Select the inquiries you want to assign, then review our recommended assignment plan before approving.
                   </p>
                 </div>
-                <Button
-                  variant="primary"
-                  disabled={selectedIds.length === 0}
-                  loading={busy}
-                  onClick={handlePreview}
-                >
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  Preview recommended plan ({selectedIds.length})
-                </Button>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#E4E7EC] bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-[#0E1B2A]">
+                    <input
+                      type="checkbox"
+                      checked={allowAdjacentTerritory}
+                      onChange={(e) => {
+                        setAllowAdjacentTerritory(e.target.checked);
+                        setPreview(null);
+                      }}
+                      className="h-4 w-4 accent-[#4F46E5]"
+                    />
+                    Allow adjacent-territory backup
+                  </label>
+                  <Button
+                    variant="primary"
+                    disabled={selectedIds.length === 0}
+                    loading={busy}
+                    onClick={handlePreview}
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Preview recommended plan ({selectedIds.length})
+                  </Button>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -434,6 +633,9 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
                           else next[alloc.opportunity_id] = event.target.value;
                           setChanges(next);
                         }} disabled={rejectOpen || busy}>{candidates.map((entry) => <option key={entry.rep_membership_id} value={entry.rep_membership_id}>{entry.rep_name}</option>)}</select> : <span className="text-sm font-semibold text-[#0B5B53]">{selected?.rep_name || alloc.rep_name}</span>}
+                        {(selected?.backup_coverage ?? alloc.backup_coverage) && (
+                          <StatusChip label="Adjacent backup" tone="warn" hideIcon />
+                        )}
                         <StatusChip label={`${selected?.match_score ?? alloc.match_score}/100 match`} tone="ok" hideIcon />
                       </div>
                     </div>
