@@ -50,6 +50,7 @@ def compute_pair_eligibility_and_score(
     rep: Membership,
     active_count: int,
     prior_org_relationships: set[str],
+    allow_adjacent_territory: bool = False,
 ) -> dict[str, Any]:
     """Evaluate hard constraints and compute 0-100 match score with clear plain-English breakdown."""
     exclusions: list[str] = []
@@ -62,7 +63,16 @@ def compute_pair_eligibility_and_score(
         exclusions.append(f"At full capacity ({active_count} of {rep.capacity} active deals)")
 
     rep_territories = set(rep.territory_set or [])
-    if opp.territory not in rep_territories:
+    is_exact_territory = opp.territory in rep_territories
+    best_adj_factor = 0.0
+    if not is_exact_territory and allow_adjacent_territory:
+        for t in rep_territories:
+            adj = TERRITORY_ADJACENCY.get(t, {}).get(opp.territory, 0.0)
+            if adj > best_adj_factor:
+                best_adj_factor = adj
+
+    backup_coverage = bool(not is_exact_territory and allow_adjacent_territory and best_adj_factor > 0.0)
+    if not is_exact_territory and not backup_coverage:
         covered = ", ".join(sorted(rep_territories)) or "None"
         exclusions.append(f"Territory mismatch (needs {opp.territory}; rep covers {covered})")
 
@@ -77,6 +87,7 @@ def compute_pair_eligibility_and_score(
             "match_score": 0.0,
             "exclusions": exclusions,
             "breakdown": [],
+            "backup_coverage": False,
         }
 
     # Eligible pair: score out of 100 (35 + 15 + 15 + 15 + 15 + 5)
@@ -93,9 +104,11 @@ def compute_pair_eligibility_and_score(
     rep_segments = set(rep.segments or [])
     segment_pts = 15.0 if opp.segment in rep_segments else 7.0
 
-    # 3. Geographic proximity (15)
-    primary_terr = (rep.territory_set or [opp.territory])[0]
-    prox_factor = TERRITORY_ADJACENCY.get(primary_terr, {}).get(opp.territory, 0.75)
+    # 3. Geographic proximity (15) — exact territory gets full 15; adjacent backup gets strictly lower score
+    if is_exact_territory:
+        prox_factor = 1.0
+    else:
+        prox_factor = min(0.65, round(best_adj_factor * 0.75, 4))
     proximity_pts = round(15.0 * prox_factor, 2)
 
     # 4. Prior relationship with organization (15)
@@ -113,7 +126,11 @@ def compute_pair_eligibility_and_score(
     breakdown = [
         {"factor": "Therapy & product match", "points": expertise_pts, "max": 35},
         {"factor": "Customer type familiarity", "points": segment_pts, "max": 15},
-        {"factor": "Location proximity", "points": proximity_pts, "max": 15},
+        {
+            "factor": "Location proximity (adjacent backup)" if backup_coverage else "Location proximity",
+            "points": proximity_pts,
+            "max": 15,
+        },
         {"factor": "Past account relationship", "points": relationship_pts, "max": 15},
         {"factor": "Open capacity", "points": spare_pts, "max": 15},
         {"factor": "Track record", "points": perf_pts, "max": 5},
@@ -124,6 +141,7 @@ def compute_pair_eligibility_and_score(
         "match_score": total_score,
         "exclusions": [],
         "breakdown": breakdown,
+        "backup_coverage": backup_coverage,
     }
 
 
@@ -160,6 +178,7 @@ def _solve_greedy(
                     "match_score": best_info["match_score"],
                     "priority_score": float(opp.priority_score),
                     "breakdown": best_info["breakdown"],
+                    "backup_coverage": bool(best_info.get("backup_coverage", False)),
                 }
             )
         else:
@@ -305,6 +324,7 @@ def _solve_lexicographic_ortools(
                 "match_score": info["match_score"],
                 "priority_score": float(opp.priority_score),
                 "breakdown": info["breakdown"],
+                "backup_coverage": bool(info.get("backup_coverage", False)),
             }
         )
 
@@ -404,6 +424,7 @@ def _solve_lexicographic_milp_fallback(
                     "match_score": info["match_score"],
                     "priority_score": float(opp.priority_score),
                     "breakdown": info["breakdown"],
+                    "backup_coverage": bool(info.get("backup_coverage", False)),
                 }
             )
     unassigned = [
@@ -544,6 +565,7 @@ def create_routing_preview(
     actor_name: str,
     opportunity_ids: list[str],
     mode: str = "compare",
+    allow_adjacent_territory: bool = False,
     correlation_id: str,
 ) -> RoutingRun:
     unique_ids = list(dict.fromkeys(opportunity_ids))
@@ -583,6 +605,7 @@ def create_routing_preview(
                 rep=rep,
                 active_count=active_counts.get(rep.id, 0),
                 prior_org_relationships=rep_orgs,
+                allow_adjacent_territory=allow_adjacent_territory,
             )
             pair_matrix[(opp.id, rep.id)] = info
             opp_cands.append(
@@ -593,6 +616,7 @@ def create_routing_preview(
                     "match_score": info["match_score"],
                     "exclusions": info["exclusions"],
                     "breakdown": info["breakdown"],
+                    "backup_coverage": bool(info.get("backup_coverage", False)),
                     "active_before": active_counts.get(rep.id, 0),
                     "capacity": rep.capacity,
                 }
@@ -614,6 +638,7 @@ def create_routing_preview(
         "mean_match_diff": round(o_m["mean_match_score"] - g_m["mean_match_score"], 2),
         "max_utilization_diff": round(o_m["max_utilization_pct"] - g_m["max_utilization_pct"], 1),
         "solver_engine": "Google OR-Tools CP-SAT" if HAS_ORTOOLS else "SciPy HiGHS MILP",
+        "allow_adjacent_territory": allow_adjacent_territory,
     }
 
     now = get_tenant_now(tenant)
@@ -761,6 +786,7 @@ def commit_routing_run(
     notification_ids: list[str] = []
     running_active = dict(active_counts)
 
+    allow_adjacent_territory = bool((run.comparison_json or {}).get("allow_adjacent_territory", False))
     for item in proposals:
         opp_id = item.get("opportunity_id")
         rep_id = item.get("rep_membership_id")
@@ -774,6 +800,7 @@ def commit_routing_run(
             rep=rep,
             active_count=running_active.get(rep.id, 0),
             prior_org_relationships=set(),
+            allow_adjacent_territory=allow_adjacent_territory,
         )
         if not info["eligible"]:
             raise ValueError(f"CONFLICT: {rep.full_name} is no longer eligible ({'; '.join(info['exclusions'])}).")
@@ -843,6 +870,8 @@ def commit_routing_run(
                 "rep_membership_id": rep.id,
                 "rep_name": rep.full_name,
                 "due_at": due_at.isoformat(),
+                "priority_score": float(opp.priority_score),
+                "backup_coverage": bool(info.get("backup_coverage", False)),
             }
         )
         notification_ids.append(notif.id)
@@ -880,4 +909,90 @@ def commit_routing_run(
         "committed_assignments": committed,
         "exceptions": exceptions,
         "notification_ids": notification_ids,
+    }
+
+
+def update_rep_availability(
+    db: Session,
+    *,
+    tenant: Tenant,
+    actor_membership_id: str,
+    actor_name: str,
+    target_membership_id: str,
+    availability: str,
+    requeue_open_deals: bool = True,
+    correlation_id: str,
+) -> dict[str, Any]:
+    """Update representative availability and transactionally re-queue open deals on leave."""
+    if availability not in {"available", "unavailable"}:
+        raise ValueError("Availability must be 'available' or 'unavailable'.")
+
+    target_rep = (
+        db.execute(
+            select(Membership).where(
+                Membership.id == target_membership_id,
+                Membership.tenant_id == tenant.id,
+                Membership.role == "rep",
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if target_rep is None:
+        raise ValueError("NOT_FOUND: Representative not found in this workspace.")
+
+    now = get_tenant_now(tenant)
+    prev_availability = target_rep.availability
+    target_rep.availability = availability
+
+    requeued_ids: list[str] = []
+    if availability == "unavailable" and requeue_open_deals:
+        active_rows = db.execute(
+            select(Assignment, Opportunity)
+            .join(
+                Opportunity,
+                (Opportunity.tenant_id == Assignment.tenant_id) & (Opportunity.id == Assignment.opportunity_id),
+            )
+            .where(
+                Assignment.tenant_id == tenant.id,
+                Assignment.rep_membership_id == target_rep.id,
+                Assignment.ended_at.is_(None),
+                Opportunity.stage.notin_(["won", "lost"]),
+            )
+        ).all()
+
+        for asgn, opp in active_rows:
+            asgn.ended_at = now
+            prev_breakdown = dict(asgn.score_breakdown_json or {})
+            prev_breakdown["end_reason"] = "reassigned_on_leave"
+            prev_breakdown["ended_by"] = actor_membership_id
+            asgn.score_breakdown_json = prev_breakdown
+            requeued_ids.append(opp.id)
+
+    record_audit(
+        db,
+        tenant_id=tenant.id,
+        actor_membership_id=actor_membership_id,
+        actor_name=actor_name,
+        action="rep_availability_updated",
+        entity_type="membership",
+        entity_id=target_rep.id,
+        revision=1,
+        change={
+            "previous_availability": prev_availability,
+            "new_availability": availability,
+            "requeue_open_deals": requeue_open_deals,
+            "requeued_opportunity_ids": requeued_ids,
+            "previous_owner_name": target_rep.full_name,
+        },
+        correlation_id=correlation_id,
+    )
+
+    return {
+        "membership_id": target_rep.id,
+        "full_name": target_rep.full_name,
+        "previous_availability": prev_availability,
+        "availability": target_rep.availability,
+        "requeued_count": len(requeued_ids),
+        "requeued_opportunity_ids": requeued_ids,
     }

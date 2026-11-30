@@ -200,6 +200,12 @@ export interface OpportunityItem {
     decision_mode: string;
     started_at: string;
   } | null;
+  reassignment_reason?: string | null;
+  previous_owner?: {
+    membership_id: string;
+    full_name: string;
+    ended_at: string | null;
+  } | null;
   version: number;
   timeline?: Array<{
     id: string;
@@ -279,6 +285,7 @@ export interface RoutingPlanResult {
     match_score: number;
     priority_score: number;
     breakdown: Array<{ factor: string; points: number; max: number }>;
+    backup_coverage?: boolean;
   }>;
   unassigned: Array<{
     opportunity_id: string;
@@ -323,6 +330,7 @@ export interface RoutingPreviewResponse {
       match_score: number;
       exclusions: string[];
       breakdown: Array<{ factor: string; points: number; max: number }>;
+      backup_coverage?: boolean;
       active_before: number;
       capacity: number;
     }>
@@ -335,7 +343,34 @@ export interface RoutingPreviewResponse {
     mean_match_diff: number;
     max_utilization_diff: number;
     solver_engine: string;
+    allow_adjacent_territory?: boolean;
   };
+}
+
+export interface RepAvailabilityUpdateResponse {
+  membership_id: string;
+  full_name: string;
+  previous_availability: string;
+  availability: "available" | "unavailable";
+  requeued_count: number;
+  requeued_opportunity_ids: string[];
+}
+
+export interface RoutingCommitResponse {
+  run_id: string;
+  status: string;
+  idempotent_replay: boolean;
+  committed_assignments: Array<{
+    assignment_id?: string;
+    opportunity_id: string;
+    rep_membership_id: string;
+    rep_name?: string;
+    due_at?: string;
+    priority_score?: number;
+    backup_coverage?: boolean;
+  }>;
+  exceptions: Array<{ opportunity_id: string; reason: string; details?: string[] }>;
+  notification_ids: string[];
 }
 
 export interface AnalyticsOverview {
