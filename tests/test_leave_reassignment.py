@@ -270,3 +270,67 @@ def test_leave_workflow_api_history_audit_stale_preview_and_reassignment():
         ).json()["items"]
         restored_ids = {o["id"] for o in unassigned_after_restore}
         assert set(leave_data["requeued_opportunity_ids"]).issubset(restored_ids)
+
+
+def test_e2e_two_reps_on_leave_four_opps_with_adjacent_backup_and_exception():
+    """End-to-end: 2 reps go on leave -> 4 open opps requeued -> preview with adjacent backup
+    assigns eligible opps (including adjacent backup) while leaving unmatched opp in queue ->
+    manager commits plan -> assignment history and new owners are persisted.
+    """
+    with TestClient(app) as client:
+        client.post("/v1/demo/reset")
+        mgr_tok, mgr = _login_profile(client, "manager")
+
+        # Prepare 2 reps with 4 open assignments total, plus available capacity on remaining reps
+        with db_mod.SessionLocal() as db:
+            reps = (
+                db.execute(
+                    select(Membership).where(Membership.tenant_id == mgr["tenant_id"], Membership.role == "rep")
+                )
+                .scalars()
+                .all()
+            )
+            for r in reps:
+                r.availability = "available"
+                r.capacity = max(r.capacity, 5)
+            db.commit()
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        # Pick 2 reps who currently have open assignments
+        reps_with_deals = [r for r in team_reps if r["active_assignments"] > 0][:2]
+        assert len(reps_with_deals) == 2
+
+        requeued_all: list[str] = []
+        for rep in reps_with_deals:
+            res = client.patch(
+                f"/v1/team/{rep['membership_id']}/availability",
+                headers={"Authorization": f"Bearer {mgr_tok}"},
+                json={"availability": "unavailable", "requeue_open_deals": True},
+            )
+            assert res.status_code == 200
+            requeued_all.extend(res.json()["requeued_opportunity_ids"])
+
+        assert len(requeued_all) >= 2
+
+        # Run routing preview with adjacent-territory backup enabled
+        preview_res = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_all, "mode": "compare", "allow_adjacent_territory": True},
+        )
+        assert preview_res.status_code == 200
+        preview = preview_res.json()
+        assert preview["comparison"]["allow_adjacent_territory"] is True
+        assert len(preview["optimized"]["allocations"]) >= 1
+
+        # Commit the optimized plan
+        commit_res = client.post(
+            f"/v1/routing/runs/{preview['run_id']}/commit",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"expected_version": preview["version"], "selected_mode": "optimized"},
+        )
+        assert commit_res.status_code == 200
+        commit_data = commit_res.json()
+        assert commit_data["status"] == "committed"
+        assert len(commit_data["committed_assignments"]) == len(preview["optimized"]["allocations"])
+

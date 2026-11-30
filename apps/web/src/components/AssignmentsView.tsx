@@ -113,6 +113,26 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       }
       await loadData();
       onCommitted();
+      if (nextAvailability === "unavailable" && res.requeued_count > 0) {
+        const oppsAfter = await apiFetch<{ items: OpportunityItem[] }>("/v1/opportunities?unassigned_only=true", { token });
+        const ids = oppsAfter.items.map((o) => o.id);
+        if (ids.length > 0) {
+          const autoPreview = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
+            method: "POST",
+            token,
+            body: {
+              opportunity_ids: ids,
+              mode: "compare",
+              allow_adjacent_territory: allowAdjacentTerritory,
+            },
+          });
+          setPreview(autoPreview);
+          setSelectedMode("optimized");
+          setChanges({});
+          setDecisionReason("");
+          setRejectOpen(false);
+        }
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not update representative availability.");
     } finally {
