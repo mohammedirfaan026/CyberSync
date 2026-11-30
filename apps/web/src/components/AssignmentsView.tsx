@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, Sparkles, Users } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api";
+import { findMissingRequeuedIds } from "@/lib/reassignment";
 import { formatCurrency, TERRITORY_LABELS } from "@/lib/labels";
 import { OpportunityItem, RepAvailabilityUpdateResponse, RoutingCommitResponse, RoutingPlanResult, RoutingPreviewResponse, TeamRep } from "@/lib/types";
 import { NavDestination } from "./AppShell";
@@ -16,10 +17,6 @@ interface Props {
   role: string;
   onCommitted: () => void;
   onNavigate: (tab: NavDestination) => void;
-}
-
-export function findMissingRequeuedIds(requeuedIds: string[], openUnassignedIds: Set<string>): string[] {
-  return requeuedIds.filter((id) => !openUnassignedIds.has(id));
 }
 
 function buildPlainComparisonReason(optimized: RoutingPlanResult, greedy: RoutingPlanResult): string {
