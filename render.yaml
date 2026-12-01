@@ -13,7 +13,7 @@ services:
       - key: JWT_AUDIENCE
         value: pharmalead-api
       - key: APP_ORIGIN
-        value: https://web-six-rosy-93.vercel.app
+        value: https://pharmaleadai.vercel.app,https://web-six-rosy-93.vercel.app
       - key: STORAGE_DIR
         value: /app/storage
       - key: MODEL_PATH

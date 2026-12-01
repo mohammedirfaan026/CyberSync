@@ -85,7 +85,8 @@ app.include_router(company_router)
 settings = load_settings()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.app_origin] + (["http://localhost:3000", "http://127.0.0.1:3000"] if settings.demo_mode else []),
+    allow_origins=[o.strip() for o in settings.app_origin.split(",") if o.strip()]
+    + (["http://localhost:3000", "http://127.0.0.1:3000"] if settings.demo_mode else []),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
