@@ -84,16 +84,8 @@ export default function HomePage() {
       try {
         const profRes = await apiFetch<{ profiles: DemoProfile[] }>("/v1/auth/demo-profiles");
         setProfiles(profRes.profiles);
-        const savedId = typeof window !== "undefined" ? window.localStorage.getItem("pharmalead_membership") : null;
-        const initialProf =
-          profRes.profiles.find((p) => p.membership_id === savedId) ||
-          profRes.profiles.find((p) => p.role === "manager") ||
-          profRes.profiles[0];
-
-        if (initialProf) {
-          const res = await loginAs(initialProf.membership_id);
-          await refreshNotifications(res.access_token);
-        }
+        // Demo access is intentional: do not silently enter a shared manager
+        // workspace from a public URL.
       } catch (err) {
         setError(
           err instanceof ApiClientError
@@ -294,6 +286,32 @@ export default function HomePage() {
             <Button type="submit" disabled={signingIn}>{signingIn ? "Signing in…" : "Sign in"}</Button>
           </form>
         ) : <p>Workspace identity configuration is missing.</p>}
+      </main>
+    );
+  }
+
+  if (!hostedIdentityEnabled && !error && (!user || !token)) {
+    return (
+      <main className="min-h-screen bg-[#FAF9F6] px-6 py-12 sm:py-20">
+        <section className="mx-auto max-w-2xl rounded-2xl border border-[#D9E2E6] bg-white p-6 shadow-sm sm:p-9">
+          <p className="text-xs font-semibold tracking-[0.16em] text-[#0B5B53] uppercase">PharmaLead AI demonstration</p>
+          <h1 className="mt-2 font-display text-3xl font-semibold text-[#0E1B2A]">Choose a fictional workspace role</h1>
+          <p className="mt-3 max-w-xl text-sm leading-6 text-[#475569]">This shared demo contains fictional healthcare data only. Choose a role to explore the workflow; do not enter real customer or patient information.</p>
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            {profiles.map((profile) => (
+              <button
+                key={profile.membership_id}
+                type="button"
+                onClick={() => { void handleSwitchProfile(profile.membership_id); }}
+                className="rounded-xl border border-[#D9E2E6] bg-[#FAF9F6] p-4 text-left transition hover:border-[#0D7A6F] hover:bg-[#EAF4F2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D7A6F]"
+              >
+                <span className="block text-sm font-semibold text-[#0E1B2A]">{profile.full_name}</span>
+                <span className="mt-1 block text-xs text-[#475569]">{profile.role.replace(/_/g, " ")}</span>
+              </button>
+            ))}
+          </div>
+          <a href="/inquiry" className="mt-6 inline-block text-sm font-medium text-[#0B5B53] underline underline-offset-4">Open the customer inquiry demonstration</a>
+        </section>
       </main>
     );
   }

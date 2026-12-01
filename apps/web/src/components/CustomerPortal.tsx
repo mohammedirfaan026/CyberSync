@@ -9,6 +9,7 @@ import { Button } from "./ui/Button";
 import { ErrorState } from "./ui/StateViews";
 
 const formKey = process.env.NEXT_PUBLIC_INQUIRY_FORM_KEY || "bls-web-intake-2026";
+const isDemo = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 const formBase = `/v1/public/forms/${encodeURIComponent(formKey)}`;
 const supportEmail = process.env.NEXT_PUBLIC_COMPANY_SUPPORT_EMAIL;
 const phases = [
@@ -83,6 +84,7 @@ export function CustomerPortal({ view }: { view: "submit" | "track" }) {
             <p>{isSubmit ? "Request product information, discuss requirements or plan a product demonstration with the commercial team." : "Enter the private tracking code from your confirmation to see the current status of your request."}</p>
             {isSubmit && categories.length > 0 && <section className="customer-categories"><h2>Areas we cover</h2><div>{categories.map((category) => <span key={category}><FlaskConical size={15} aria-hidden="true" />{category}</span>)}</div></section>}
             <div className="customer-privacy"><ShieldCheck size={19} /><span>{isSubmit ? "Use this form for business inquiries. Keep patient information out of the description." : "Your code grants access to the status of this request. Share it only with your organization."}</span></div>
+            {isDemo && <div className="customer-privacy"><ShieldCheck size={19} /><span>This is a shared demonstration. Submit fictional business details only; do not enter real customer or patient information.</span></div>}
           </aside>
 
           <section className="customer-card" aria-label={isSubmit ? "Inquiry form" : "Tracking form"}>

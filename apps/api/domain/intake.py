@@ -594,6 +594,13 @@ def resolve_lead_command(
     if lead.version != expected_version:
         raise ValueError("CONFLICT: This inquiry was updated by another team member. Refresh and try again.")
 
+    if duplicate_action == "defer" and db.scalar(select(Opportunity.id).where(
+        Opportunity.tenant_id == tenant.id,
+        Opportunity.originating_lead_id == lead.id,
+        Opportunity.stage.notin_(["won", "lost"]),
+    )):
+        raise ValueError("CONFLICT: This inquiry already has an open opportunity. Update the opportunity or use the reopen workflow instead.")
+
     now = get_tenant_now(tenant)
     editable_fields = {
         "raw_organization_name",

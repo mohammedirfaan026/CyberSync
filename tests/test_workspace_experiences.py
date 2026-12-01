@@ -47,6 +47,107 @@ def test_public_receipt_tracks_one_inquiry_without_disclosing_crm_data(api_clien
     assert api_client.post("/v1/public/forms/other-tracking-form/track", json=lookup).status_code == 404
 
 
+def test_new_hospital_can_be_completed_qualified_assigned_and_tracked(api_client):
+    """A previously unknown hospital must complete the entire public-to-sales journey."""
+    form = "/v1/public/forms/bls-web-intake-2026"
+    submitted = api_client.post(form + "/inquiries", json={
+        "organization_name": "New Horizon Cancer Centre",
+        "contact_name": "Dr. Asha Rao",
+        "email": "asha@newhorizon.example",
+        "city": "Bengaluru",
+        "department": "Oncology",
+        "product": "OncoTrace Diagnostic Suite",
+        "notes": "Please arrange a diagnostic platform discussion.",
+    })
+    assert submitted.status_code == 202, submitted.text
+    tracking_code = submitted.json()["tracking_code"]
+    assert api_client.post(form + "/track", json={"tracking_code": tracking_code}).json()["status"] == "under_review"
+
+    manager = _login(api_client, MEM_MANAGER_ID)
+    pending = api_client.get("/v1/leads?q=New%20Horizon%20Cancer%20Centre", headers=manager).json()["items"]
+    assert len(pending) == 1
+    lead = api_client.get(f"/v1/leads/{pending[0]['id']}", headers=manager).json()
+    assert lead["segment"] is None
+    assert lead["territory"] is None
+
+    completed = api_client.post(f"/v1/leads/{lead['id']}/resolve", headers=manager, json={
+        "expected_version": lead["version"],
+        "create_new_organization": True,
+        "field_corrections": {"segment": "hospital", "territory": "BLR-CENTRAL"},
+        "reason": "Confirmed from the hospital website and territory roster",
+    })
+    assert completed.status_code == 200, completed.text
+    completed_lead = completed.json()
+    assert completed_lead["organization_id"]
+    assert completed_lead["segment"] == "hospital"
+    assert completed_lead["territory"] == "BLR-CENTRAL"
+
+    qualified = api_client.post(f"/v1/leads/{lead['id']}/qualify", headers=manager, json={
+        "expected_version": completed_lead["version"],
+        "override_decision": "qualified",
+        "override_reason": "Manager approved a complete new-hospital request.",
+    })
+    assert qualified.status_code == 200, qualified.text
+    opportunity_id = qualified.json()["opportunity_id"]
+    assert opportunity_id
+
+    plan = api_client.post("/v1/routing/previews", headers=manager, json={"opportunity_ids": [opportunity_id]}).json()
+    committed = api_client.post(f"/v1/routing/runs/{plan['run_id']}/commit", headers=manager, json={
+        "expected_version": plan["version"],
+    })
+    assert committed.status_code == 200, committed.text
+    assert api_client.post(form + "/track", json={"tracking_code": tracking_code}).json()["status"] == "representative_assigned"
+
+
+def test_duplicate_receipt_tracks_the_live_primary_inquiry_and_open_leads_cannot_be_demoted(api_client):
+    manager = _login(api_client, MEM_MANAGER_ID)
+    form = "/v1/public/forms/bls-web-intake-2026"
+    initial = api_client.post(form + "/inquiries", json={
+        "organization_name": "Receipt Status Hospital", "contact_name": "Dr. Arun Shah",
+        "city": "Bengaluru", "department": "Oncology", "product": "OncoTrace Diagnostic Suite",
+    })
+    repeat = api_client.post(form + "/inquiries", json={
+        "organization_name": "Receipt Status Hospital", "contact_name": "Dr. Arun Shah",
+        "city": "Bengaluru", "department": "Oncology", "product": "OncoTrace Diagnostic Suite",
+    })
+    assert initial.status_code == repeat.status_code == 202
+    from apps.api.db import session_scope
+
+    with session_scope() as db:
+        first_receipt = db.get(PublicInquiryReceipt, hashlib.sha256(initial.json()["tracking_code"].encode()).hexdigest())
+        repeat_receipt = db.get(PublicInquiryReceipt, hashlib.sha256(repeat.json()["tracking_code"].encode()).hexdigest())
+        assert first_receipt and repeat_receipt
+        primary = {"id": first_receipt.lead_id}
+        repeat_row = {"id": repeat_receipt.lead_id}
+    repeat_detail = api_client.get(f"/v1/leads/{repeat_row['id']}", headers=manager).json()
+    merged = api_client.post(f"/v1/leads/{repeat_row['id']}/resolve", headers=manager, json={
+        "expected_version": repeat_detail["version"], "duplicate_action": "link_duplicate",
+        "canonical_lead_id": primary["id"], "reason": "Same hospital, department and request.",
+    })
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["status"] == "duplicate"
+    primary_detail = api_client.get(f"/v1/leads/{primary['id']}", headers=manager).json()
+    primary_detail = api_client.post(f"/v1/leads/{primary['id']}/resolve", headers=manager, json={
+        "expected_version": primary_detail["version"], "create_new_organization": True,
+        "field_corrections": {"segment": "hospital", "territory": "BLR-CENTRAL"},
+        "reason": "Completed the primary inquiry before qualification.",
+    }).json()
+    qualified = api_client.post(f"/v1/leads/{primary['id']}/qualify", headers=manager, json={
+        "expected_version": primary_detail["version"], "override_decision": "qualified", "override_reason": "Manager approved the primary inquiry.",
+    })
+    assert qualified.status_code == 200, qualified.text
+
+    duplicate_status = api_client.post(form + "/track", json={"tracking_code": repeat.json()["tracking_code"]})
+    assert duplicate_status.status_code == 200
+    assert duplicate_status.json()["status"] == "qualified"
+
+    current = api_client.get(f"/v1/leads/{primary['id']}", headers=manager).json()
+    demote = api_client.post(f"/v1/leads/{primary['id']}/resolve", headers=manager, json={
+        "expected_version": current["version"], "duplicate_action": "defer", "reason": "Attempting an invalid demotion",
+    })
+    assert demote.status_code == 409
+
+
 def test_company_roles_and_filtered_lead_pagination(api_client):
     manager = _login(api_client, MEM_MANAGER_ID)
     admin = _login(api_client, MEM_ADMIN_ID)
