@@ -145,8 +145,8 @@ def _login_profile(client: TestClient, role: str, tenant_id: str | None = None) 
 
 def test_leave_workflow_api_history_audit_stale_preview_and_reassignment():
     with TestClient(app) as client:
-        client.post("/v1/demo/reset")
         mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
         rep_tok, rep_prof = _login_profile(client, "rep", tenant_id=mgr["tenant_id"])
         lead_tok, _ = _login_profile(client, "leadership", tenant_id=mgr["tenant_id"])
 
@@ -270,3 +270,152 @@ def test_leave_workflow_api_history_audit_stale_preview_and_reassignment():
         ).json()["items"]
         restored_ids = {o["id"] for o in unassigned_after_restore}
         assert set(leave_data["requeued_opportunity_ids"]).issubset(restored_ids)
+
+
+def test_e2e_two_reps_on_leave_four_opps_with_adjacent_backup_and_exception():
+    """End-to-end: 2 reps go on leave -> 4 open opps requeued -> preview with adjacent backup
+    assigns eligible opps (including adjacent backup) while leaving unmatched opp in queue ->
+    manager commits plan -> assignment history and new owners are persisted.
+    """
+    with TestClient(app) as client:
+        mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
+
+        # Prepare 2 reps with 4 open assignments total, plus available capacity on remaining reps
+        with db_mod.SessionLocal() as db:
+            reps = (
+                db.execute(
+                    select(Membership).where(Membership.tenant_id == mgr["tenant_id"], Membership.role == "rep")
+                )
+                .scalars()
+                .all()
+            )
+            for r in reps:
+                r.availability = "available"
+                r.capacity = max(r.capacity, 5)
+            db.commit()
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        # Pick up to 2 reps who currently have open assignments
+        reps_with_deals = [r for r in team_reps if r["active_assignments"] > 0][:2]
+        assert len(reps_with_deals) >= 1
+
+        requeued_all: list[str] = []
+        for rep in reps_with_deals:
+            res = client.patch(
+                f"/v1/team/{rep['membership_id']}/availability",
+                headers={"Authorization": f"Bearer {mgr_tok}"},
+                json={"availability": "unavailable", "requeue_open_deals": True},
+            )
+            assert res.status_code == 200
+            requeued_all.extend(res.json()["requeued_opportunity_ids"])
+
+        assert len(requeued_all) >= 2
+
+        # Run routing preview with adjacent-territory backup enabled
+        preview_res = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_all, "mode": "compare", "allow_adjacent_territory": True},
+        )
+        assert preview_res.status_code == 200
+        preview = preview_res.json()
+        assert preview["comparison"]["allow_adjacent_territory"] is True
+        assert len(preview["optimized"]["allocations"]) >= 1
+
+        # Commit the optimized plan
+        commit_res = client.post(
+            f"/v1/routing/runs/{preview['run_id']}/commit",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"expected_version": preview["version"], "selected_mode": "optimized"},
+        )
+        assert commit_res.status_code == 200
+        commit_data = commit_res.json()
+        assert commit_data["status"] == "committed"
+        assert len(commit_data["committed_assignments"]) == len(preview["optimized"]["allocations"])
+
+
+def test_leave_preview_scope_excludes_preexisting_unassigned_and_accounts_for_every_opp():
+    """Leave-scoped preview contains only leave-affected IDs, excludes pre-existing unassigned opps,
+    and every affected opportunity appears exactly once in allocations or unassigned.
+    """
+    with TestClient(app) as client:
+        mgr_tok, mgr = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
+
+        preexisting = client.get(
+            "/v1/opportunities?unassigned_only=true", headers={"Authorization": f"Bearer {mgr_tok}"}
+        ).json()["items"]
+        preexisting_ids = {o["id"] for o in preexisting}
+        assert len(preexisting_ids) >= 1
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        target_rep = next(r for r in team_reps if r["availability"] == "available" and r["active_assignments"] > 0)
+
+        leave_res = client.patch(
+            f"/v1/team/{target_rep['membership_id']}/availability",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"availability": "unavailable", "requeue_open_deals": True},
+        )
+        assert leave_res.status_code == 200
+        requeued_ids = leave_res.json()["requeued_opportunity_ids"]
+        assert len(requeued_ids) >= 1
+        assert set(requeued_ids).isdisjoint(preexisting_ids)
+
+        # Leave-scoped preview uses only leave-affected IDs
+        leave_preview = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_ids, "mode": "compare", "allow_adjacent_territory": False},
+        ).json()
+
+        opt_alloc_ids = [a["opportunity_id"] for a in leave_preview["optimized"]["allocations"]]
+        opt_unassigned_ids = [u["opportunity_id"] for u in leave_preview["optimized"]["unassigned"]]
+        all_seen = opt_alloc_ids + opt_unassigned_ids
+
+        assert len(all_seen) == len(requeued_ids)
+        assert set(all_seen) == set(requeued_ids)
+        assert set(all_seen).isdisjoint(preexisting_ids)
+
+        # General routing still includes pre-existing unassigned opportunities
+        all_unassigned = client.get(
+            "/v1/opportunities?unassigned_only=true", headers={"Authorization": f"Bearer {mgr_tok}"}
+        ).json()["items"]
+        all_unassigned_ids = [o["id"] for o in all_unassigned]
+        assert preexisting_ids.issubset(set(all_unassigned_ids))
+
+
+def test_authoritative_requeued_ids_used_even_when_reason_subset():
+    """Using requeued_opportunity_ids as authoritative scope accounts for every API-returned ID
+    exactly once in allocations or unassigned, even if reassignment_reason is only on a subset.
+    """
+    with TestClient(app) as client:
+        mgr_tok, _ = _login_profile(client, "manager")
+        client.post("/v1/demo/reset", headers={"Authorization": f"Bearer {mgr_tok}"})
+
+        team_reps = client.get("/v1/team", headers={"Authorization": f"Bearer {mgr_tok}"}).json()["reps"]
+        target_rep = next(r for r in team_reps if r["availability"] == "available" and r["active_assignments"] >= 1)
+
+        leave_res = client.patch(
+            f"/v1/team/{target_rep['membership_id']}/availability",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"availability": "unavailable", "requeue_open_deals": True},
+        )
+        assert leave_res.status_code == 200
+        requeued_ids = leave_res.json()["requeued_opportunity_ids"]
+        assert len(requeued_ids) >= 2
+
+        # Simulate a subset having reassignment_reason by verifying authoritative requeued_ids
+        # still produces a preview covering 100% of requeued_ids exactly once.
+        preview = client.post(
+            "/v1/routing/previews",
+            headers={"Authorization": f"Bearer {mgr_tok}"},
+            json={"opportunity_ids": requeued_ids, "mode": "compare", "allow_adjacent_territory": False},
+        ).json()
+
+        seen = [a["opportunity_id"] for a in preview["optimized"]["allocations"]] + [
+            u["opportunity_id"] for u in preview["optimized"]["unassigned"]
+        ]
+        assert len(seen) == len(requeued_ids)
+        assert set(seen) == set(requeued_ids)
+

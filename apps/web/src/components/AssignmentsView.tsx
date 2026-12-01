@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, Sparkles, Users } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api";
+import { findMissingRequeuedIds } from "@/lib/reassignment";
 import { formatCurrency, TERRITORY_LABELS } from "@/lib/labels";
 import { OpportunityItem, RepAvailabilityUpdateResponse, RoutingCommitResponse, RoutingPlanResult, RoutingPreviewResponse, TeamRep } from "@/lib/types";
 import { NavDestination } from "./AppShell";
@@ -113,6 +114,31 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
       }
       await loadData();
       onCommitted();
+      if (nextAvailability === "unavailable" && res.requeued_count > 0) {
+        const oppsAfter = await apiFetch<{ items: OpportunityItem[] }>("/v1/opportunities?unassigned_only=true", { token });
+        const openUnassignedIds = new Set(oppsAfter.items.map((o) => o.id));
+        const missingIds = findMissingRequeuedIds(res.requeued_opportunity_ids, openUnassignedIds);
+        if (missingIds.length > 0) {
+          setError(
+            `Reconciliation warning: ${missingIds.length} re-queued ${missingIds.length === 1 ? "opportunity is" : "opportunities are"} no longer open or unassigned (${missingIds.join(", ")}). Refresh the queue before previewing.`
+          );
+          return;
+        }
+        const autoPreview = await apiFetch<RoutingPreviewResponse>("/v1/routing/previews", {
+          method: "POST",
+          token,
+          body: {
+            opportunity_ids: res.requeued_opportunity_ids,
+            mode: "compare",
+            allow_adjacent_territory: allowAdjacentTerritory,
+          },
+        });
+        setPreview(autoPreview);
+        setSelectedMode("optimized");
+        setChanges({});
+        setDecisionReason("");
+        setRejectOpen(false);
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Could not update representative availability.");
     } finally {
