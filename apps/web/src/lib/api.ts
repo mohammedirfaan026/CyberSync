@@ -1,4 +1,8 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// Use the same-origin Next.js proxy in deployed builds. This avoids a second
+// browser connection and keeps the frontend from accidentally calling a
+// user's own localhost when NEXT_PUBLIC_API_URL is not configured.
+const API_BASE = process.env.NEXT_PUBLIC_API_URL
+  || (process.env.NODE_ENV === "production" ? "/backend" : "http://localhost:8000");
 
 export class ApiClientError extends Error {
   status: number;

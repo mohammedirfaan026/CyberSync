@@ -95,14 +95,42 @@ export function AssignmentsView({ token, role, onCommitted, onNavigate }: Props)
     setError(null);
     setLeaveNotice(null);
     try {
-      const res = await apiFetch<RepAvailabilityUpdateResponse>(`/v1/team/${rep.membership_id}/availability`, {
-        method: "PATCH",
-        token,
-        body: {
-          availability: nextAvailability,
-          requeue_open_deals: nextAvailability === "unavailable",
-        },
-      });
+      let res: RepAvailabilityUpdateResponse;
+      try {
+        res = await apiFetch<RepAvailabilityUpdateResponse>(`/v1/team/${rep.membership_id}/availability`, {
+          method: "PATCH",
+          token,
+          body: {
+            availability: nextAvailability,
+            requeue_open_deals: nextAvailability === "unavailable",
+          },
+        });
+      } catch (err) {
+        // Older API deployments do not have the dedicated availability route
+        // yet. Restoring availability is safe through the existing profile
+        // update endpoint because it does not reassign or requeue deals.
+        if (!(err instanceof ApiClientError) || err.status !== 404 || nextAvailability !== "available") throw err;
+        const fallback = await apiFetch<{ id: string; availability: "available" | "unavailable" }>(
+          `/v1/company/representatives/${rep.membership_id}`,
+          {
+            method: "PUT",
+            token,
+            body: {
+              capacity: rep.capacity,
+              availability: "available",
+              territories: rep.territory_set,
+            },
+          }
+        );
+        res = {
+          membership_id: fallback.id,
+          full_name: rep.full_name,
+          previous_availability: rep.availability,
+          availability: fallback.availability,
+          requeued_count: 0,
+          requeued_opportunity_ids: [],
+        };
+      }
       setPendingLeaveRep(null);
       setPreview(null);
       if (nextAvailability === "unavailable") {

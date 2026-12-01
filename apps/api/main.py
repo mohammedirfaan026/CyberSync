@@ -394,10 +394,14 @@ def readiness_check(db: Session = Depends(get_db)):
 
 
 @app.get("/v1/auth/demo-profiles")
-def list_demo_profiles(db: Session = Depends(get_db)):
+def list_demo_profiles(response: Response, db: Session = Depends(get_db)):
     cfg = load_settings()
     if not cfg.demo_mode:
         raise api_error(status.HTTP_404_NOT_FOUND, "demo_disabled", "Demo login profiles are disabled.")
+    # These are fictional, non-sensitive demo profiles and change only when
+    # the demo seed is reset. Cache them so a normal page reload does not
+    # block on a Render round-trip or cold start.
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=3600"
     members = (
         db.execute(
             select(Membership, Tenant)
